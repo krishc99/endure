@@ -1,114 +1,178 @@
-// Cadence (steps/min) straight from the phone's accelerometer: no step counting, no sync lag.
-// Orientation-independent (uses the magnitude of acceleration), then finds the repeat period of the motion by
-// autocorrelation over the last few seconds. Of the strong repeat periods it takes the shortest, i.e. the step
-// rate rather than the stride rate (two steps).
+// Cadence and foot landings from the phone's accelerometer.
+//
+// Why it works this way (learned from real recordings, see tools/replay_run.mjs):
+// A phone swinging in your hand or riding in a pocket moves at TWO rhythms: every step (the body bounces once per foot
+// landing) and every stride (the arm or thigh swings once per two steps). The old detectors looked for individual
+// jolts or for the shortest strong repeat, and on real runs they kept sliding to every other step: a hand-held run at a
+// steady 158 steps/min read 158, then 79, then 158 again. Once they had skipped one step they kept skipping (the
+// "too soon after the last step" guard grew with the slower reading), so the error held itself in place.
+//
+// So the two jobs are now separate:
+//  1. MotionCadence: HOW OFTEN your feet land. The spectrum of the last 5 s of motion. The step rate is the strongest
+//     rhythm; a rhythm at half of it (stride) or twice it (an echo of each landing) is only taken instead when the
+//     motion itself says so. Nothing is "folded" by number: 78 steps/min stays 78 when you walk that slowly. The
+//     evidence used: (a) how much of the motion repeats every step vs every other step, (b) how hard the landings
+//     are (running lands with several times the force of walking, so hard landings at a walking rhythm mean the
+//     rhythm is the stride, not the step). A switch to double or half needs 3 s of agreement; a normal change of
+//     pace follows in about 3 s.
+//  2. StepTracker: WHEN each foot lands. A step clock ticking at that cadence, pulled onto the real landings it
+//     sees (the sharp jolt nearest each tick). One event per step, evenly spaced, so the beat lock gets a steady
+//     rhythm on your footfalls. A landing too soft to see (the far leg in a pocket) is filled in by the clock.
+// Orientation doesn't matter (magnitude of acceleration), so pocket, hand and armband all work.
+
+const RATE = 100;                                  // resample rate (Hz)
+function median(a) { const s = [...a].sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[n >> 1] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; }
+
 class MotionCadence {
   constructor(o = {}) {
-    this.win = o.win || 4000;          // ms of motion analysed
-    this.minStd = o.minStd || 0.5;     // m/s²: below this the phone is treated as still / not moving with steps
-    this.rate = 100;                   // resample rate (Hz)
-    this.buf = []; this.hist = []; this.lastT = 0; this.lastCalc = 0;
-  }
-  push(t, ax, ay, az) {                // t: ms, monotonic. a*: m/s², gravity included
-    this.buf.push([t, Math.sqrt(ax * ax + ay * ay + az * az)]); this.lastT = t;
-    const cut = t - this.win - 600; while (this.buf.length && this.buf[0][0] < cut) this.buf.shift();
-    if (t - this.lastCalc >= 500 && this.buf.length > 30 && t - this.buf[0][0] >= this.win) { this.lastCalc = t; this._calc(t); }
-  }
-  _calc(t) {
-    const n = Math.round(this.win / 1000 * this.rate), t0 = t - this.win, b = this.buf;
-    let x = new Float64Array(n), j = 0;
-    for (let i = 0; i < n; i++) {                                   // uniform 100 Hz, linear interpolation
-      const ti = t0 + i * 1000 / this.rate;
-      while (j < b.length - 2 && b[j + 1][0] < ti) j++;
-      const a = b[j], c = b[j + 1], f = c[0] > a[0] ? Math.min(1, Math.max(0, (ti - a[0]) / (c[0] - a[0]))) : 0;
-      x[i] = a[1] + (c[1] - a[1]) * f;
-    }
-    const hw = Math.round(this.rate * 0.5), y = new Float64Array(n);  // remove gravity/orientation drift (1 s moving mean)
-    let s = 0, cnt = 0, lo = 0, hi = 0;
-    for (let i = 0; i < n; i++) {
-      while (hi < n && hi <= i + hw) { s += x[hi]; hi++; cnt++; }
-      while (lo < i - hw) { s -= x[lo]; lo++; cnt--; }
-      y[i] = x[i] - s / cnt;
-    }
-    for (let i = n - 1; i >= 2; i--) y[i] = (y[i] + y[i - 1] + y[i - 2]) / 3;   // light smoothing
-    let e = 0; for (let i = 0; i < n; i++) e += y[i] * y[i];
-    const std = Math.sqrt(e / n);
-    this.std = std;
-    if (std < this.minStd) { this._add(0); return; }
-    const raw = this._period(y);                                   // repeat period of the whole motion
-    // Foot strikes are sharp transients at EVERY step. Arm/body sway (smooth, often at the stride rate) is not.
-    // So also look at the high-passed envelope: it keeps the impacts and drops the sway.
-    const hw2 = Math.round(this.rate * 0.1), env = new Float64Array(n);
-    let hs = 0;
-    for (let i = 0; i < n; i++) {
-      let sum = 0, c = 0; for (let k = Math.max(0, i - hw2); k <= Math.min(n - 1, i + hw2); k++) { sum += x[k]; c++; }
-      env[i] = Math.abs(x[i] - sum / c); hs += env[i] * env[i];
-    }
-    this.impactStd = Math.sqrt(hs / n);
-    for (let i = n - 1; i >= 4; i--) env[i] = (env[i] + env[i - 1] + env[i - 2] + env[i - 3] + env[i - 4]) / 5;
-    let mean = 0; for (let i = 0; i < n; i++) mean += env[i]; mean /= n; for (let i = 0; i < n; i++) env[i] -= mean;
-    const imp = this.impactStd >= 0.3 ? this._period(env) : null;
-    let pick = raw;
-    if (imp && imp.r >= 0.4 && (!raw || Math.abs(imp.cad - raw.cad) / raw.cad < 0.08 || Math.abs(imp.cad - 2 * raw.cad) / (2 * raw.cad) < 0.1)) pick = imp;
-    if (!pick) { this._add(0); return; }
-    this.quality = pick.r; this._add(pick.cad);
-  }
-  // Shortest strong repeat period of y, as steps/min. Lags 0.24–1.0 s = 250…60 steps/min.
-  _period(y) {
-    const n = y.length, L0 = 24, L1 = 100, r = new Float64Array(L1 + 2);
-    for (let l = L0 - 1; l <= L1 + 1; l++) {
-      let num = 0, a2 = 0, b2 = 0;
-      for (let i = 0; i + l < n; i++) { num += y[i] * y[i + l]; a2 += y[i] * y[i]; b2 += y[i + l] * y[i + l]; }
-      r[l] = num / Math.sqrt(a2 * b2 + 1e-12);
-    }
-    const peaks = []; let mx = 0;
-    for (let l = L0; l <= L1; l++) if (r[l] > r[l - 1] && r[l] >= r[l + 1] && r[l] > 0.15) { peaks.push(l); mx = Math.max(mx, r[l]); }
-    if (!peaks.length) return null;
-    const l = peaks.find(p => r[p] >= 0.6 * mx), d = r[l - 1] - 2 * r[l] + r[l + 1];
-    const lf = l + (d < 0 ? 0.5 * (r[l - 1] - r[l + 1]) / d : 0);   // sub-sample refinement
-    return { cad: 6000 / lf, r: r[l] };
-  }
-  _add(v) { this.hist.push(v); if (this.hist.length > 5) this.hist.shift(); }
-  // Smoothed cadence: median of the last few estimates. 0 = still, null = not enough data yet.
-  cadence() {
-    if (this.hist.length < 3) return null;
-    const h = [...this.hist].sort((a, b) => a - b); return h[h.length >> 1];
-  }
-}
-// Foot landings from the accelerometer: one event per step, with the time the foot hit the ground.
-// Each landing is a sharp jolt in the total acceleration (orientation doesn't matter, so pocket, hand and armband all
-// work). A landing is a local peak of the lightly smoothed jolt that is (1) tall enough relative to your recent
-// steps, (2) far enough after the previous step, and (3) confirmed by ~0.1 s of signal after it.
-// The repeat period from MotionCadence (above) is used as a cross-check: in a pocket the far leg's landing is much
-// weaker, so if only every other step is found, the missing ones are filled in at the midpoint.
-// cadence() is the median of your last few step intervals: it follows a change of pace within 3-4 steps, and only
-// says 0 when steps stop for longer than a slow walking step (not when they just get gentler).
-class StepTracker {
-  constructor(o = {}) {
-    this.minAmp = o.minAmp != null ? o.minAmp : 0.5;   // m/s²: smallest jolt that can count as a step
-    this.rel = 0.3;              // a step must reach this share of your recent typical step
-    this.ac = new MotionCadence({ win: 3000, minStd: 0.25 });
-    this.raw = [];               // [t, |a| - g] for the smoothing window
-    this.sm = [];                // [t, smoothed jolt] for peak confirmation
-    this.base = null;            // slow baseline of |a| (≈ g)
-    this.steps = [];             // [t, virtual?] recent steps
-    this.heights = [];           // heights of recent real steps
-    this.count = 0;              // steps since start
-    this.cand = null;            // [t, h] peak being confirmed
-    this.minSince = Infinity;    // lowest point since the last step (a real landing comes after a dip)
-    this.stride = 0;             // >=3: only every other step is being found (filled in at midpoints)
-    this.lastT = 0; this.lastPeak = null;
-    this.onStep = null;          // callback(t, virtual)
+    this.win = o.win || 5000;          // ms of motion in each spectrum
+    this.minStd = o.minStd || 0.35;    // m/s²: quieter than this for 1.5 s = standing still
+    this.runI = o.runI || 4.0;         // m/s²: motion this strong is running (walking is well below)
+    this.lo = 45; this.hi = 235;       // steps/min we look for
+    this.n = Math.round(this.win / 1000 * RATE);
+    this.buf = new Float64Array(Math.round(8 * RATE)); this.len = 0; this.head = 0;   // ring of |a| at 100 Hz
+    this.gt = null; this.prev = null; this.lastCalc = 0;
+    this.est = [];                     // recent accepted estimates (steps/min)
+    this.cur = null;                   // smoothed cadence; 0 = still; null = not known yet
+    this.pend = null;                  // a big change waiting to be confirmed: {c, since, vals}
+    this.still = 0;                    // ms the phone has been quiet
+    this.std = 0; this.intensity = 0; this.quality = 0; this.raw = null; this.why = '';
+    const w = new Float64Array(this.n); for (let i = 0; i < this.n; i++) w[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (this.n - 1));
+    this.hann = w;
   }
   push(t, ax, ay, az) {
     const m = Math.sqrt(ax * ax + ay * ay + az * az);
+    if (this.prev == null) { this.prev = [t, m]; this.gt = t; }
+    const [pt, pm] = this.prev;
+    if (t - pt > 500) this.gt = t;                                  // a gap in the data: don't interpolate across it
+    while (this.gt <= t) {
+      const f = t > pt ? Math.max(0, (this.gt - pt) / (t - pt)) : 1;
+      this._put(pm + (m - pm) * f); this.gt += 1000 / RATE;
+    }
+    this.prev = [t, m];
+    if (t - this.lastCalc >= 250 && this.len >= 2.5 * RATE) { this._calc(t, t - this.lastCalc); this.lastCalc = t; }
+  }
+  _put(v) { this.buf[this.head] = v; this.head = (this.head + 1) % this.buf.length; if (this.len < this.buf.length) this.len++; }
+  _last(n) {                                                         // newest n samples, oldest first
+    n = Math.min(n, this.len); const out = new Float64Array(n), L = this.buf.length;
+    for (let i = 0; i < n; i++) out[i] = this.buf[(this.head - n + i + L) % L];
+    return out;
+  }
+  // power of x at f steps/min (Goertzel)
+  _pow(x, w, f) {
+    const k = 2 * Math.cos(2 * Math.PI * f / 60 / RATE); let s1 = 0, s2 = 0;
+    for (let i = 0; i < x.length; i++) { const s0 = x[i] * w[i] + k * s1 - s2; s2 = s1; s1 = s0; }
+    return s1 * s1 + s2 * s2 - k * s1 * s2;
+  }
+  // How strongly the last 3 s repeat at any step or stride period: about 0.2 or less for noise, 0.4+ while moving
+  _rhythm() {
+    const x = this._last(3 * RATE), n = x.length; let mean = 0; for (const v of x) mean += v; mean /= n;
+    for (let i = 0; i < n; i++) x[i] -= mean;
+    let best = 0;
+    for (let L = Math.round(60 / this.hi * RATE); L <= Math.round(60 / this.lo * RATE) && L < n / 2; L += 2) {
+      let a = 0, b = 0, c = 0; for (let i = 0; i + L < n; i++) { a += x[i] * x[i + L]; b += x[i] * x[i]; c += x[i + L] * x[i + L]; }
+      best = Math.max(best, a / Math.sqrt(b * c + 1e-12));
+    }
+    return best;
+  }
+  _calc(t, dt) {
+    // standing still? (last 1.5 s quiet)
+    const sh = this._last(1.5 * RATE); let sm = 0; for (const v of sh) sm += v; sm /= sh.length;
+    let se = 0; for (const v of sh) se += (v - sm) ** 2; this.std = Math.sqrt(se / sh.length);
+    // Quiet = the phone barely moves, or it moves a little but with no step rhythm left in the last 3 s
+    // (shifting your weight, putting the phone away). Cadence goes to 0 after 1.5 s of quiet.
+    this.rhythm = this.std < this.minStd ? 0 : this._rhythm();
+    if (this.std < this.minStd || (this.std < 1.5 && this.rhythm < 0.35)) {
+      this.still += dt;
+      if (this.still >= 1500) { this.cur = 0; this.est = []; this.pend = null; }
+      return;
+    }
+    this.still = 0;
+    const x = this._last(this.n), n = x.length;
+    let mean = 0; for (const v of x) mean += v; mean /= n;
+    let e = 0; for (let i = 0; i < n; i++) { x[i] -= mean; e += x[i] * x[i]; }
+    this.intensity = Math.sqrt(e / n);
+    const w = n === this.n ? this.hann : Float64Array.from({ length: n }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)));
+    // spectrum on a 1 step/min grid from 20 to 480 (so half and double of every candidate are on it)
+    const F0 = 20, F1 = 480, P = new Float64Array(F1 + 2);
+    for (let f = F0; f <= F1 + 1; f++) P[f] = this._pow(x, w, f);
+    const band = c => { let b = 0; const a = Math.max(F0, Math.round(c * 0.97)), z = Math.min(F1, Math.round(c * 1.03)); for (let f = a; f <= z; f++) b = Math.max(b, P[f]); return b; };
+    const near = c0 => {                                             // strongest rhythm within ±10 % of c0, refined
+      let k = Math.max(F0 + 1, Math.round(c0 * 0.9)); const z = Math.min(F1, Math.round(c0 * 1.1));
+      for (let f = k; f <= z; f++) if (P[f] > P[k]) k = f;
+      const d = P[k - 1] - 2 * P[k] + P[k + 1]; return k + (d < 0 ? 0.5 * (P[k - 1] - P[k + 1]) / d : 0);
+    };
+    let fk = this.lo, tot = 0, cnt = 0;
+    for (let f = this.lo; f <= this.hi; f++) { if (P[f] > P[fk]) fk = f; tot += P[f]; cnt++; }
+    const peak = P[fk];
+    this.quality = peak / (tot / cnt);                               // how clear the rhythm is (≥ 3: clear)
+    if (this.quality < 3 || this.rhythm < 0.35) { this.why = 'unclear'; return; }          // fumbling with the phone etc.: keep the last value
+    const d = P[fk - 1] - 2 * P[fk] + P[fk + 1];
+    const fs = fk + (d < 0 ? 0.5 * (P[fk - 1] - P[fk + 1]) / d : 0); // sub-grid peak
+    // Which rhythm is the step? fs, half of it, or double it.
+    // Running lands hard (here ≥ runI); walking, even fast, much more softly.
+    const run = this.intensity >= this.runI, half = fs / 2, dbl = fs * 2;
+    let c = fs; this.why = 'strongest rhythm';
+    if (fs >= 125) {
+      // A walk's landings echo at twice its rate. Soft motion with a real rhythm at half: that half is the step.
+      if (!run && half >= this.lo && band(half) >= 0.45 * peak) { c = half; this.why = 'soft landings, strong rhythm at half: walking'; }
+    } else if (dbl <= this.hi && band(dbl) >= 0.1 * peak) {
+      // The strongest rhythm is slow. It's the stride (arm or thigh swing, one per two steps) if the landings are
+      // running-hard, or if it's slower than anyone walks step by step (< 65/min) and steps show at twice it.
+      if (run && band(dbl) >= 0.12 * peak) { c = dbl; this.why = 'hard landings at a walking rhythm: that rhythm is the stride'; }
+      else if (fs < 65) { c = dbl; this.why = 'too slow for steps: that rhythm is the arm/leg swing'; }
+    }
+    // Stay with the current reading while it still has real support. Halving needs soft (walking) landings;
+    // doubling needs hard (running) landings or a clear win.
+    const cur = this.cur, r = cur ? c / cur : 1;
+    if (cur && r > 0.43 && r < 0.59 && run && band(cur) >= 0.2 * band(c)) { c = near(cur); this.why += ' (held: still running-hard)'; }
+    if (cur && r > 1.7 && r < 2.3 && !run && band(cur) >= 0.35 * band(c)) { c = near(cur); this.why += ' (held: landings still soft)'; }
+    this.raw = c; this._accept(c, t);
+  }
+  _accept(c, t) {
+    const cur = this.cur;
+    if (!cur) { this.est.push(c); if (this.est.length >= 2) this.cur = median(this.est); return; }
+    const r = c / cur;
+    if (r > 0.8 && r < 1.25) {                                       // normal pace change: follow, smoothed
+      this.pend = null; this.est.push(c); if (this.est.length > 5) this.est.shift();
+      this.cur = median(this.est); return;
+    }
+    // A big jump. Twice or half the current pace is almost always the rhythm being misread, not you, so it needs
+    // 3 s of steady agreement; any other big jump (run to walk) needs 1.5 s.
+    const oct = (r > 1.7 && r < 2.3) || (r > 0.43 && r < 0.59);
+    if (!this.pend || Math.abs(c / this.pend.c - 1) > 0.15) this.pend = { c, since: t, vals: [] };
+    this.pend.vals.push(c);
+    if (t - this.pend.since >= (oct ? 3000 : 1500)) { this.est = this.pend.vals.slice(-4); this.cur = median(this.est); this.pend = null; }
+  }
+  // Steps/min. 0 = still, null = not enough data yet.
+  cadence() { return this.cur; }
+}
+
+class StepTracker {
+  constructor(o = {}) {
+    this.minAmp = o.minAmp != null ? o.minAmp : 0.5;   // m/s²: smallest jolt that can count as a landing
+    this.ac = new MotionCadence({ minStd: o.minStd || 0.35, runI: o.runI });
+    this.raw = []; this.sm = []; this.base = null; this.lastT = 0;
+    this.minSince = Infinity; this.cand = null;
+    this.hits = [];              // recent landings seen: [t, height]
+    this.heights = [];           // heights of landings the clock locked onto
+    this.next = null;            // the step clock: time the next foot is expected to land
+    this.adj = 0;                // the clock's small learned correction to the period (fraction)
+    this.miss = 0;               // ticks in a row with no landing seen
+    this.steps = []; this.count = 0;
+    this.onStep = null;          // callback(t, virtual): t = time the foot landed. Comes ~0.5 s after the landing,
+                                 // once it is confirmed; use t, not the time of the call
+    this.onTick = null;          // callback(t): the clock's expected landing, called right when it is due (for display)
+    this._ticked = null;
+  }
+  push(t, ax, ay, az) {
     this.ac.push(t, ax, ay, az);
+    const m = Math.sqrt(ax * ax + ay * ay + az * az);
     const dt = this.lastT ? Math.min(0.1, Math.max(0.001, (t - this.lastT) / 1000)) : 0.016; this.lastT = t;
     this.base = this.base == null ? m : this.base + (m - this.base) * (1 - Math.exp(-dt / 0.5));
     this.raw.push([t, m - this.base]);
     while (this.raw.length && this.raw[0][0] < t - 200) this.raw.shift();
-    // centred ±35 ms average, evaluated for the newest sample that has 35 ms of signal after it
-    const H = 35;
+    const H = 35;                                                    // centred ±35 ms average
     for (let k = this.raw.length - 1; k >= 0; k--) {
       const tk = this.raw[k][0];
       if (tk > t - H) continue;
@@ -117,46 +181,25 @@ class StepTracker {
       this._sample(tk, s / n);
       break;
     }
+    this._clock(t);
   }
-  expected() {                   // expected time between steps (ms), or null
-    // The repeat period of the whole motion is the steadier guide (a stray swing doesn't move it), so prefer it when
-    // it is clear; your recent step intervals otherwise.
-    const ac = this.ac.cadence(), acI = ac && this.ac.quality >= 0.45 ? 60000 / ac : null;
-    const iv = this._intervals(), md = iv.length >= 3 ? median(iv) : null;
-    if (acI && md && md > 1.7 * acI && md < 2.3 * acI) return acI;   // we're finding every other step: trust the period
-    return acI || md;
-  }
-  _intervals() {                 // the last 6 gaps between steps, leaving out pauses (> 1.8 s)
-    const out = []; for (let i = 1; i < this.steps.length; i++) { const d = this.steps[i][0] - this.steps[i - 1][0]; if (d < 1800) out.push(d); }
-    return out.slice(-6);
-  }
+  // Landings: peaks of the smoothed jolt, confirmed by 80 ms of signal after them. Every reasonable peak is kept;
+  // the clock decides which one is the foot.
   _sample(t, v) {
-    this.sm.push([t, v]); while (this.sm.length && this.sm[0][0] < t - 400) this.sm.shift();
+    this.sm.push([t, v]); while (this.sm.length && this.sm[0][0] < t - 500) this.sm.shift();
     this.minSince = Math.min(this.minSince, v);
-    const exp = this.expected() || 400;
-    const refr = Math.max(240, 0.62 * exp);
-    const last = this.lastPeak != null ? this.lastPeak : -1e9;
-    const typ = this.heights.length >= 3 ? median(this.heights) : 0;
-    // sensor noise, learned while no steps are happening, so a still phone never counts steps
-    if (t - last > 1500 && this.ac.std != null && this.ac.std < 0.6) this.quiet = (this.quiet || 0) + (v * v - (this.quiet || 0)) * 0.02;
-    else if (t - last <= 1500 && this.quiet) this.quiet *= 0.999;   // moving again: let it fade
-    const th = Math.max(this.minAmp, this.rel * typ, 5 * Math.sqrt(this.quiet || 0));
     if (this.cand && v > this.cand[1]) this.cand = [t, v];
-    else if (!this.cand && v >= th && t - last >= refr) this.cand = [t, v];
-    if (this.cand && t - this.cand[0] >= 100) {                       // nothing taller for 0.1 s: it was a peak
+    else if (!this.cand && v >= this.minAmp) this.cand = [t, v];
+    if (this.cand && t - this.cand[0] >= 80) {
       const [pt, ph] = this.cand; this.cand = null;
-      const dipped = this.minSince < ph - 0.5 * th;
-      if (ph >= th && pt - last >= refr && dipped) this._step(this._landing(pt, ph), ph, pt);
+      if (this.minSince < ph - 0.5 * this.minAmp) {
+        this.hits.push([this._landing(pt, ph), ph]); while (this.hits.length > 30) this.hits.shift();
+        this.minSince = Infinity;
+      }
     }
-    // getting gentler (slowing down): when a step is overdue, the typical height halves every ~0.2 s, so softer
-    // steps count again within a fraction of a second instead of the tracker going quiet
-    if (this.heights.length && t - last > 1.3 * exp) {
-      const k = Math.exp(-(t - (this._decT || t)) / 290); this.heights = this.heights.map(h => h * k);
-    }
-    this._decT = t;
   }
-  // The peak is the body's hardest push, mid-stance. The foot landed earlier, where the jolt was rising through
-  // the middle of its range (from the low point before it up to the peak): that's the time we report.
+  // The peak is the hardest push, mid-stance; the foot landed earlier, where the jolt was rising through the middle
+  // of its range. That's the time reported.
   _landing(pt, ph) {
     const lo = Math.min(this.minSince, 0), level = lo + 0.45 * (ph - lo), sm = this.sm;
     let i = sm.length - 1; while (i > 0 && sm[i][0] > pt) i--;
@@ -166,43 +209,43 @@ class StepTracker {
     }
     return pt - 40;
   }
-  _step(t, h, peakT) {
-    if (peakT == null) peakT = t;
-    const last = this.steps.length ? this.steps[this.steps.length - 1][0] : null;
-    if (last != null && t - last < 200) return;                     // landing time moved too close to the last step
-    // stride check: are we finding only every other step? (repeat period says steps come twice as often)
-    const ac = this.ac.cadence();
-    if (last != null && ac) {
-      const acI = 60000 / ac, d = t - last, r = d / acI;
-      if (r > 1.7 && r < 2.3 && this.ac.quality > 0.4) this.stride = Math.min(6, this.stride + 1);
-      else if (r > 0.75 && r < 1.3) this.stride = Math.max(0, this.stride - 1);
-      if (this.stride >= 2 && r > 1.7 && r < 2.3) this._emit((last + t) / 2, true);
+  _clock(now) {
+    const c = this.ac.cadence();
+    if (!c) { this.next = null; this.adj = 0; this.miss = 0; return; }
+    const T0 = 60000 / c, T = T0 * (1 + this.adj), W = 0.4 * T;   // each landing is searched for within ±40 % of a step
+    const typ = this.heights.length >= 3 ? median(this.heights) : 0, floor = Math.max(this.minAmp, 0.3 * typ);
+    if (this.next == null) {                                         // start: lock onto the strongest recent landing
+      const recent = this.hits.filter(h => h[0] > now - 400 - 1.2 * T && h[0] < now - 400 && h[1] >= floor);
+      if (!recent.length) return;
+      const b = recent.reduce((p, q) => q[1] > p[1] ? q : p);
+      this.next = b[0] + T; this.heights.push(b[1]); return;
     }
-    this._emit(t, false);
-    this.heights.push(h); if (this.heights.length > 8) this.heights.shift();
-    this.minSince = Infinity; this.lastPeak = peakT;
+    if (this.next < now - 3 * T) { this.next = null; return; }       // data gap: re-lock
+    if (now >= this.next && this._ticked !== this.next) { this._ticked = this.next; if (this.onTick) this.onTick(this.next); }
+    // wait until this landing's window has passed and any landing in it has been confirmed (a landing is timed up
+    // to 0.3 s before its peak, and the peak is confirmed 0.08 s after it)
+    if (now < this.next + W + 400) return;
+    const tp = this.next, cand = this.hits.filter(h => h[0] >= tp - W && h[0] <= tp + W && h[1] >= floor);
+    if (cand.length) {
+      const b = cand.reduce((p, q) => q[1] > p[1] ? q : p), err = b[0] - tp;
+      const at = tp + 0.5 * err;                                     // half-way: steadies left/right differences
+      this.adj = Math.max(-0.08, Math.min(0.08, this.adj + 0.1 * err / T0));
+      this.heights.push(b[1]); if (this.heights.length > 8) this.heights.shift();
+      this.miss = 0; this._emit(at, false); this.next = at + T;
+    } else {
+      this.miss++;
+      if (this.miss === 1) this._emit(tp, true);                     // one soft landing (far leg): fill it in
+      if (this.miss >= 3) { this.heights = this.heights.map(h => h * 0.7); this.next = null; this.adj = 0; return; }   // lost: re-lock
+      this.next = tp + T;
+    }
   }
   _emit(t, virt) {
     this.steps.push([t, virt]); if (this.steps.length > 40) this.steps.shift();
     this.count++;
     if (this.onStep) this.onStep(t, virt);
   }
-  // steps/min from your last few steps. 0 = stopped, null = not enough steps yet.
-  // "Stopped" needs both: no steps for a while AND the phone has gone quiet. While you're still moving (slowing down,
-  // a few missed steps) it keeps the last pace instead of dropping to 0.
-  cadence(now) {
-    if (now == null) now = this.lastT;
-    if (!this.steps.length) return this._last0 ? 0 : null;
-    const iv = this._intervals(), med = iv.length ? median(iv) : 600, gap = now - this.steps[this.steps.length - 1][0];
-    const moving = (this.ac.std || 0) >= 1.0;
-    if ((gap > Math.max(2000, 3 * med) && !moving) || gap > 5000) {
-      this.steps = []; this.heights = []; this.stride = 0; this.lastPeak = null; this._last0 = true; this._held = null; return 0;
-    }
-    this._last0 = false;
-    if (iv.length < 3) return this._held || null;
-    return (this._held = 60000 / med);
-  }
+  // Steps/min. 0 = stopped, null = not enough data yet.
+  cadence() { return this.ac.cadence(); }
   lastStep() { return this.steps.length ? this.steps[this.steps.length - 1][0] : null; }
 }
-function median(a) { const s = [...a].sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[n >> 1] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; }
 if (typeof module !== 'undefined') module.exports = { MotionCadence, StepTracker, median };

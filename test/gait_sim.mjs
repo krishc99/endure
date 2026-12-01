@@ -11,14 +11,16 @@ const G = 9.81;
 function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 
 // cadence: number (steps/min) or function(t_s) -> steps/min
-export function simulate({ cadence, dur = 30, carry = 'held', walk = null, seed = 1, noise = 0.25, gap = null, stopAt = null }) {
+// lr: left/right difference seen on real runs, {time, amp}: steps alternate (1 ± time) × the step interval, and the
+// second leg's landing is amp × as strong (a hand-held phone on a real run showed about time 0.1, amp 0.7).
+export function simulate({ cadence, dur = 30, carry = 'held', walk = null, seed = 1, noise = 0.25, gap = null, stopAt = null, lr = null }) {
   const r = rng(seed), gauss = () => { let s = 0; for (let i = 0; i < 6; i++) s += r(); return (s - 3) / 0.707; };
   const cad = typeof cadence === 'function' ? cadence : () => cadence;
   const landings = [];
   for (let t = 0.5; t < dur; ) {
     if (stopAt != null && t >= stopAt) break;
     if (!(gap && t >= gap[0] && t < gap[1])) landings.push(t);
-    t += 60 / cad(t) * (1 + 0.015 * gauss());          // a little natural step-to-step variation
+    t += 60 / cad(t) * (1 + 0.015 * gauss() + (lr ? (landings.length % 2 ? -lr.time : lr.time) : 0));   // natural variation
   }
   // is this cadence a walk? (walking: long, overlapping contacts and a gentle bounce)
   const isWalk = walk != null ? (t => walk(t)) : (t => cad(t) < 125);
@@ -34,7 +36,7 @@ export function simulate({ cadence, dur = 30, carry = 'held', walk = null, seed 
       const step = 60 / cad(tc), walking = isWalk(tc);
       const Ts = walking ? 0.62 * step * 2 : Math.max(0.16, 0.38 * step); // contact time
       const duty = Ts / step, Apk = G / ((2 / Math.PI) * duty);     // pulse height so forces average to g
-      const leg = i % 2, far = carry === 'pocket' && leg === 1 ? 0.6 : 1;
+      const leg = i % 2, far = (carry === 'pocket' && leg === 1 ? 0.6 : 1) * (lr && leg === 1 ? lr.amp : 1);
       if (walking) {                                                // gentle bounce peaking just after heel strike
         if (d >= -step / 2 && d < step / 2) fz += G * (1 / 1) * 0 + 0.28 * G * Math.cos(2 * Math.PI * (d - 0.09) / step) * far;
         if (d >= 0 && d < 0.06) fz += 2.0 * far * Math.exp(-(((d - 0.015) / 0.012) ** 2));
@@ -48,7 +50,8 @@ export function simulate({ cadence, dur = 30, carry = 'held', walk = null, seed 
     for (const tc of landings) { const d = ts - tc, step = 60 / cad(tc), Ts = isWalk(tc) ? 1 : Math.max(0.16, 0.38 * step); if (d >= 0 && d < Ts) { inStance = true; break; } }
     const vert = isWalk(ts) ? G + fz : (inStance ? fz - G * 0 : 0) ;
     // body (world frame, z up): vertical force + small fore-aft braking
-    let wx = 0.15 * G * Math.sin(2 * Math.PI * ts * cad(ts) / 60), wy = 0, wz = vert;
+    const moving = landings.length && ts >= landings[0] - 0.3 && ts <= landings[landings.length - 1] + 0.6;
+    let wx = moving ? 0.15 * G * Math.sin(2 * Math.PI * ts * cad(ts) / 60) : 0, wy = 0, wz = vert;   // no sway once stopped
     const damp = carry === 'held' ? 0.75 : 1;
     wx *= damp; wz = G + (wz - G) * damp;
     // how the phone is carried: tilt and extra pendulum accelerations

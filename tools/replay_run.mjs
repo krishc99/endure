@@ -24,13 +24,15 @@ gaps.sort((a, b) => a - b);
 console.log(`${file}: carried ${r.carry}, ${(dur / 60).toFixed(1)} min, ${r.m.length} samples (${rate.toFixed(0)} Hz, gaps median ${Math.round(gaps[gaps.length >> 1])} ms, worst ${Math.round(gaps[gaps.length - 1])} ms)`);
 console.log(`  ${r.ua || ''}`);
 console.log(`  steps: app counted ${r.steps.length} during the run, detector now finds ${steps.length} (${steps.filter(s => s[1]).length} filled in)`);
-// minute-by-minute cadence: what the app showed vs what the detector says now
-for (let m = 0; m * 60 < dur; m++) {
-  const inMin = a => a.filter(c => c[0] >= m * 60000 && c[0] < (m + 1) * 60000 && c[1]).map(c => c[1]);
-  const avg = a => a.length ? (a.reduce((x, y) => x + y, 0) / a.length).toFixed(0) : '—';
-  const n = steps.filter(s => s[0] >= m * 60000 && s[0] < (m + 1) * 60000).length;
-  console.log(`  minute ${m + 1}: ${n} steps, cadence now ${avg(inMin(cads))}, in the app ${avg(inMin(r.cad))}`);
+// every 10 s: the range of cadence readings (a steady pace should give a narrow range), now vs in the app
+const rng = a => a.length ? `${Math.round(Math.min(...a))}-${Math.round(Math.max(...a))}` : '—';
+for (let s = 0; s < dur; s += 10) {
+  const inWin = a => a.filter(c => c[0] >= s * 1000 && c[0] < (s + 10) * 1000 && c[1]).map(c => c[1]);
+  const n = steps.filter(x => x[0] >= s * 1000 && x[0] < (s + 10) * 1000).length;
+  console.log(`  ${String(s).padStart(4)}-${s + 10}s: ${String(n).padStart(3)} steps, cadence now ${rng(inWin(cads)).padEnd(8)} in the app ${rng(inWin(r.cad))}`);
 }
+const iv = steps.slice(1).map((x, i) => x[0] - steps[i][0]).filter(d => d < 2000).sort((a, b) => a - b);
+if (iv.length) console.log(`  step gaps: median ${Math.round(iv[iv.length >> 1])} ms, 5-95 % ${Math.round(iv[Math.floor(iv.length * 0.05)])}-${Math.round(iv[Math.floor(iv.length * 0.95)])} ms`);
 if (r.marks && r.marks.length) console.log(`  marks at ${r.marks.map(t => (t / 1000).toFixed(0) + 's').join(', ')}`);
 const csv = opt('--csv');
 if (csv) {

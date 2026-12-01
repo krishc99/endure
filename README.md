@@ -126,9 +126,13 @@ npm run open         # opens Android Studio; press Run with the phone connected
 1. **Import songs…** → select `library.json` and the audio files *together* in the picker. They are copied into the app, so you only do this once.
    For YouTube Music, import `yt_library.json` on its own (no audio files). **Play from** chooses all songs, YouTube only or local only.
 2. Pick where your cadence comes from:
-   - **Phone motion** (best for running): counts each foot landing from the accelerometer (the dot flashes on every
-     step). Follows a change of pace within 3-4 steps and only reads 0 once you've actually stopped. Pocket, hand
-     (swinging or held steady to read) and armband all work. *Motion sensitivity* is the smallest jolt that counts as a step.
+   - **Phone motion** (best for running and walking): cadence from the rhythm of the last 5 s of motion, foot landings
+     from a step clock locked onto each jolt (the dot flashes on every step). Your step rate and your stride rate (arm
+     or thigh swing, once per two steps) are told apart by the motion itself, not by folding numbers: a slow walk at
+     70-80 steps/min reads 70-80, a run reads its full step rate, and a jump to double or half has to hold for 3 s.
+     Follows a change of pace in about 4 s; a switch between walking and running takes 5-8 s. Reads 0 about 1.5 s
+     after you stop. Pocket, hand (swinging or held steady) and armband all work. *Motion sensitivity* is the
+     smallest jolt that counts as a landing. Background mode uses the same cadence code (`MotionCadence.java`).
    - **Step counter**: the phone's hardware step counter (asks for the Physical activity permission).
    - **Manual**: drag the slider.
    - **Health Connect**: steps another app wrote; lags by minutes. Tap *Connect*, then *Test read*.
@@ -150,7 +154,9 @@ npm run open         # opens Android Studio; press Run with the phone connected
 ### Recording a run (to improve step detection)
 *Cadence → Phone motion → Record run*: pick how you carry the phone, run (include a speed-up, a slow-down and a short
 stop; tap *Mark* at each change), then *Stop & save* opens the share sheet. `node tools/replay_run.mjs FILE.json` replays
-it through the current detector. The step detector's tests (`npm test`) run on simulated motion (`test/gait_sim.mjs`).
+it through the current detector (cadence range every 10 s and step gaps, now vs in the app). The step detector's
+tests (`npm test`) run on simulated motion (`test/gait_sim.mjs`) and on real recordings in `test/fixtures`. Recordings
+of a walk, a pocket run and a run with stops are the most useful next ones.
 
 ## Important
 - Health Connect is a store, not a step counter. Something must write steps into it (Google Fit, Samsung Health, Fitbit, Garmin, …).

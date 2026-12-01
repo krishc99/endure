@@ -118,7 +118,7 @@ public class DJService extends Service implements SensorEventListener {
         dip = s.optBoolean("dip", true);
         st.lead = dip ? 1.2 : 0.3;
         useSteps = "ped".equals(s.optString("source", "motion"));
-        motion = new MotionCadence(s.optDouble("minStd", 0.5));
+        motion = new MotionCadence();
         List<Engine.Song> songs = new ArrayList<>();
         JSONArray arr = root.optJSONArray("songs");
         for (int i = 0; arr != null && i < arr.length(); i++) {

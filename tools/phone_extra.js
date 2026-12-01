@@ -190,9 +190,11 @@ function setSrc(v){
   render();
 }
 
-// ---- live source 1: phone motion (accelerometer), instant. Each foot landing is a step (StepTracker in motion.js):
-// it feeds the cadence, flashes the dot, and lets beat lock pull the song's beats onto your footfalls.
+// ---- live source 1: phone motion (accelerometer). StepTracker (motion.js) gives the cadence (from the rhythm of the
+// last 5 s, so it doesn't jump between your step and stride rate) and one event per foot landing from its step clock:
+// the landing time goes to beat lock; the dot flashes when the clock expects each landing.
 let mDet=null,mTimer=null,mWall=0,dotT=null;
+function flashDot(virtual){const d=$('stepdot');if(d){d.style.background=virtual?'var(--q)':'var(--acc)';clearTimeout(dotT);dotT=setTimeout(()=>{d.style.background='var(--bd)'},120)}}
 function onMotion(e){
   const a=e.accelerationIncludingGravity;if(!a||a.x==null||!mDet)return;
   const now=performance.now();mWall=now;
@@ -203,10 +205,9 @@ function onMotion(e){
 function onStep(t,virtual){
   if(!virtual&&typeof stepAt==='function')stepAt(t);
   if(rec)rec.steps.push([Math.round(t-rec.t0),virtual?1:0]);
-  const d=$('stepdot');if(d){d.style.background=virtual?'var(--q)':'var(--acc)';clearTimeout(dotT);dotT=setTimeout(()=>{d.style.background='var(--bd)'},120)}
 }
 async function motionStart(){
-  mDet=new StepTracker({minAmp:+$('mmin').value||0.5});mDet.onStep=onStep;mWall=0;
+  mDet=new StepTracker({minAmp:+$('mmin').value||0.5});mDet.onStep=onStep;mDet.onTick=()=>flashDot(false);mWall=0;
   try{if(typeof DeviceMotionEvent!=='undefined'&&typeof DeviceMotionEvent.requestPermission==='function'){
     if(await DeviceMotionEvent.requestPermission()!=='granted'){say('livestatus','Motion permission denied.');return}}}catch(e){}
   window.addEventListener('devicemotion',onMotion);say('livestatus','Waiting for motion data…');

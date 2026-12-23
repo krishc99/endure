@@ -179,13 +179,15 @@ async function removePlaylist(i){
 }
 
 // ---- cadence source: manual slider, or steps from Health Connect
-const cadence=()=>{const c=src==='hc'?hcCad:src==='motion'?motionCad:src==='ped'?pedCad:+$('bpm').value;return c==null?0:c};
+// Live sources: while the reading is unsure or you stop, keep using your last real pace so the music carries on.
+let lastGood=0;resetCadence=()=>{lastGood=0};
+const cadence=()=>{if(src==='manual')return +$('bpm').value;const c=src==='hc'?hcCad:src==='motion'?motionCad:pedCad;if(c>=40)lastGood=c;return Math.round(lastGood)};
 const SRCS=['manual','motion','ped','hc'];
 function setSrc(v){
   src=v;SRCS.forEach(k=>$('src_'+k).classList.toggle('p',k===v));
   $('bpm').disabled=v!=='manual';$('hcbox').style.display=v==='hc'?'block':'none';$('livebox').style.display=v==='motion'||v==='ped'?'block':'none';
   try{localStorage.setItem('rundj_src',v)}catch(e){}
-  hcStop();motionStop();pedStop();motionCad=pedCad=null;
+  hcStop();motionStop();pedStop();motionCad=pedCad=null;lastGood=0;
   if(v==='hc')hcStart();else if(v==='motion')motionStart();else if(v==='ped')pedStart();
   render();
 }

@@ -386,7 +386,7 @@ li.in{opacity:1}li.cur{background:var(--track);font-weight:600}
   <label>Half-time penalty<input type="number" id="htpen" value="4"></label>
   <label>Alt-tempo min conf<input type="number" id="conf" value="0.5" step="0.1"></label>
   <label class="ck"><input type="checkbox" id="hold" checked> Hold a song while it still fits</label>
-  <label class="ck"><input type="checkbox" id="bl" checked> Beat lock: the song follows your steps (own songs)</label>
+  <label class="ck"><input type="checkbox" id="bl"> Beat lock: the song follows your steps (own songs)</label>
   <label>Follow your pace by up to (%)<input type="number" id="stretch" value="6" min="0" max="10"></label>
   <label>Beat offset (ms)<input type="number" id="lat" value="80" step="10"></label>
   <label>Pace-change fade (s)<input type="number" id="pxf" value="3" step="0.5" min="1" max="4"></label>
@@ -401,10 +401,11 @@ const $=id=>document.getElementById(id);
 const SILENT='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
 const AU=[new Audio(),new Audio()];
 let stepT=[],pc=0,lockErr=[],outSince=null,curMult=1,rateCur=1,songsSincePush=0,pushState=null,lockMsg='';
-let ai=0,songs=[],cur=null,pend=null,boundary=null,lastEl=0,timer=null,fadeT=null,lastKey='',listKey='',ver=0,base=0,plan=null,armT=null,fading=false,fadeStart=0,fadeLen=0,fadeNew=null,fadeOld=null,prepId=null,prepSp=0,curEff=0,keep=null,rng=Math.random,played=new Map(),playSeq=0,cadHist=[],pushSong=null,pushBase=0,nudgeLog=null;
+let ai=0,songs=[],cur=null,pend=null,boundary=null,lastEl=0,timer=null,fadeT=null,lastKey='',listKey='',ver=0,base=0,plan=null,armT=null,fading=false,fadeStart=0,fadeLen=0,fadeNew=null,fadeOld=null,prepId=null,prepSp=0,curEff=0,keep=null,rng=Math.random,played=new Map(),playSeq=0,cadHist=[],pushSong=null,pushBase=0,nudgeLog=null,counted=false;
 const S=()=>({tol:+$('tol').value,min:+$('min').value,mar:+$('mar').value,spread:+$('spread').value,rotate:$('rotate').checked,hold:$('hold').checked,push:true,pushMax:5,bl:$('bl').checked,stretch:+$('stretch').value,lat:+$('lat').value,pxf:+$('pxf').value,xf:+$('xf').value,
   ew:+$('ew').value,swap:$('swap').value,wait:+$('wait').value,htpen:+$('htpen').value,conf:+$('conf').value,half:$('half').checked,alt:$('alt').checked});
 const cadNow=()=>+$('bpm').value;
+let resetCadence=()=>{};
 const fmt=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
 const log=m=>{const d=document.createElement('div');d.textContent=m;$('log').prepend(d)};
 const logOnce=(k,m)=>{if(k!==lastKey){lastKey=k;log(m)}};
@@ -521,6 +522,14 @@ const candidates=(c,excl)=>{const r=[];for(const s of songs){if(s===excl)continu
 const bestOf=a=>a.reduce((x,y)=>!x||y.m.cost<x.m.cost?y:x,null);
 const songKey=s=>s.file||s.yt||s.id;
 const lastPlayed=s=>played.has(songKey(s))?played.get(songKey(s)):-1;
+// nothing fits your pace: the closest song instead of silence, unplayed ones first
+function closest(c,excl){
+  const r=[];for(const s of songs){if(s===excl||s.bad)continue;const m=match(s,c,1e9);if(m)r.push({s,m})}
+  const un=r.filter(x=>lastPlayed(x.s)<0);return choose(un.length?un:r);
+}
+// a song counts as played once you have heard 30 s of it
+const PLAYED_S=30,SWITCH_AFTER_MS=5000,SWITCH_MIN_S=10;
+const markPlayed=()=>{if(cur&&!counted){counted=true;played.set(songKey(cur),++playSeq)}};
 function choose(cands){
   if(!cands||!cands.length)return null;
   const oldest=Math.min(...cands.map(x=>lastPlayed(x.s))),fresh=cands.filter(x=>lastPlayed(x.s)===oldest);
@@ -611,7 +620,7 @@ function crossfade(x,entry,fx){
   e.delay>0?setTimeout(go,e.delay*1000):go();
   clearInterval(fadeT);fading=false;
   if(xf>0){fadeNew=n;fadeOld=old;fadeLen=xf;fadeStart=performance.now();fading=true;fadeT=setInterval(fadeStep,40)}else old.pause();
-  cur=x.s;played.set(songKey(x.s),++playSeq);curEff=eff(x.m);curMult=x.m.mode.startsWith('half')?2:1;rateCur=x.s.yt?1:(n.playbackRate||1);pc=0;lockErr=[];lockMsg='';outSince=null;
+  cur=x.s;counted=false;curEff=eff(x.m);curMult=x.m.mode.startsWith('half')?2:1;rateCur=x.s.yt?1:(n.playbackRate||1);pc=0;lockErr=[];lockMsg='';outSince=null;
   if(x.m.push){                                                 // the push: remember your pace, and where its chorus ends
     const sp=e.startPos||0,hr=x.s.bars&&x.s.bars.length?highRuns(x.s):[],ch=hr.find(h=>h.end>sp+8);
     pushState={s:x.s,base:cadNow(),target:eff(x.m),chorusEnd:ch?ch.end:sp+60};songsSincePush=0;
@@ -633,10 +642,12 @@ function loop(){
   if(!cur){
     const cs=candidates(b,null),bc=bestOf(cs);
     if(bc){const x=choose(cs);log(`▶ start: ${name(x.s)} (${desc(x.m)})`);crossfade(x)}
+    else if(b>0&&closest(b,null)){const x=closest(b,null);log(`▶ nothing fits ${b} BPM: starting the closest, ${name(x.s)} (${desc(x.m)})`);crossfade(x)}
     else logOnce('hole',`⏹ silence: nothing fits ${b} BPM`);
     return render();
   }
   const a=AU[ai],el=a.currentTime,len=a.duration||cur.dur||1e9;
+  if(el-base>=PLAYED_S||a.ended)markPlayed();
   if(fading){lastEl=el;return render()}   // never start a second fade on top of a running one
   const tr=paceTrend(),now=performance.now();
   // The playing song stays while your pace is within what it can follow (beat lock stretches it by up to ±stretch %).
@@ -648,12 +659,12 @@ function loop(){
     else{mc=mc||{cost:0,diff:Math.abs(pushState.target-b),tempo:curEff/curMult,mode:'push'};forceT=pushState.chorusEnd}
   }
   const ok=!!mc,cs=candidates(b,cur),bc=bestOf(cs);
-  // a change of pace counts once the song has been out of range for 1 s; then the switch happens right away
+  // a change of pace counts once the song has been out of range for 5 s and has played for 10 s
   if(ok)outSince=null;else if(outSince==null)outSince=now;
-  const changed=!ok&&now-outSince>=1000;
+  const changed=!ok&&now-outSince>=SWITCH_AFTER_MS&&el-base>=SWITCH_MIN_S;
   let pool=null,rot=false,fast=false;
   if(changed&&bc){pool=cs;fast=true}                         // your pace changed: switch now (within ~4 s)
-  else if(!ok&&bc&&!st.hold)pool=cs;
+  else if(changed&&bc&&!st.hold)pool=cs;
   else if(forceT!=null){pool=cs.length?cs:null;rot=true}    // you held your pace through a push: back to matching after its chorus
   else if(ok&&bc&&!st.hold&&bc.m.cost+st.mar<=mc.cost)pool=cs;
   else if(st.rotate&&ok&&bc){                                 // steady: after the last chorus, on to another fitting song
@@ -669,8 +680,9 @@ function loop(){
   }else{pend=null;keep=null}
   applyRate();
   if(a.ended||el>=len-st.xf-0.5){   // song is about to end anyway: fade so it finishes with the file
-    let nx=pend;plan=null;disarm();
+    let nx=pend;plan=null;disarm();markPlayed();   // it ran to its end: played, even if it came in late
     if(!nx)nx=choose(cs)||(ok?{s:cur,m:mc}:null);         // repeat the same song only if nothing else fits
+    if(!nx&&b>0)nx=closest(b,cur)||closest(b,null);       // still moving and nothing fits: closest song, never silence
     if(nx){const dir=dirOf(nx),en=pickEntry(nx.s,cur.bars&&cur.bars.length?lv(barAt(cur,el)):.5,dir,st.xf);
       log(`⏭ song ending → ${name(nx.s)} (${desc(nx.m)}, ${dirTxt[dir]}), enters at ${en.why}`);crossfade(nx,en)}
     else{log(`⏹ song ended, nothing fits ${b} BPM`);a.pause();cur=null}
@@ -727,7 +739,7 @@ async function setEn(id,v){const t=songs[id];t.energy=Math.min(1,Math.max(0,+v||
 $('go').onclick=()=>{
   if(timer){clearInterval(timer);timer=null;AU.forEach(a=>a.pause());cur=null;plan=null;disarm();$('go').textContent='▶ Start';return render()}
   AU.forEach(a=>{a.src=SILENT;a.play().catch(()=>{})});   // unlock playback inside the click
-  played=new Map();playSeq=0;cadHist=[];pushState=null;songsSincePush=0;outSince=null;$('go').textContent='⏹ Stop';log('— started —');loop();timer=setInterval(loop,1000);
+  played=new Map();playSeq=0;cadHist=[];pushState=null;songsSincePush=0;outSince=null;resetCadence();$('go').textContent='⏹ Stop';log('— started —');loop();timer=setInterval(loop,1000);
 };
 ['bpm','tol','min','mar','spread','xf','ew','htpen','conf','half','alt','wait','swap','rotate','hold','bl','stretch','lat','pxf'].forEach(id=>{$(id).oninput=render;$(id).onchange=render});
 setInterval(draw,100);

@@ -132,7 +132,7 @@ public class MotionCadence {
         // Stay with the current reading while it still has real support
         double r = cur > 0 ? c / cur : 1;
         if (cur > 0 && r > 0.43 && r < 0.59 && run && band(cur) >= 0.2 * band(c)) { c = near(cur); why += " (held: still running-hard)"; }
-        if (cur > 0 && r > 1.7 && r < 2.3 && !run && band(cur) >= 0.35 * band(c)) { c = near(cur); why += " (held: landings still soft)"; }
+        if (cur >= 65 && r > 1.7 && r < 2.3 && !run && band(cur) >= 0.35 * band(c)) { c = near(cur); why += " (held: landings still soft)"; }
         raw = c; accept(c, t);
     }
 

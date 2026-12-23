@@ -40,7 +40,9 @@ public class Engine {
     public final List<Song> songs;
     public final Settings st;
     final Random rng = new Random();
-    final HashMap<String, Integer> played = new HashMap<>();   // song → when it last started (this run)
+    final HashMap<String, Integer> played = new HashMap<>();   // song → order it was counted as played (30 s heard)
+    static final double PLAYED_S = 30, SWITCH_MIN_S = 10; static final int SWITCH_TICKS = 5;
+    boolean counted; int outTicks; double lastGood;
     int playSeq = 0;
     final java.util.ArrayDeque<Double> cadHist = new java.util.ArrayDeque<>();   // one reading per tick (~1 s)
     Song pushSong; double pushBase;
@@ -94,6 +96,17 @@ public class Engine {
         for (Match m : fresh) if (m.cost <= b.cost + st.spread) near.add(m);
         return near.get(rng.nextInt(near.size()));
     }
+
+    /** Nothing fits the pace: the closest song instead of silence, unplayed ones first. */
+    Match closest(double c, Song excl) {
+        List<Match> all = new ArrayList<>(), un = new ArrayList<>();
+        double tol = st.tol; st.tol = 1e9;
+        for (Match m : candidates(c, excl)) { all.add(m); if (lastPlayed(m.s) < 0) un.add(m); }
+        st.tol = tol;
+        return choose(un.isEmpty() ? all : un);
+    }
+
+    void markPlayed() { if (cur != null && !counted) { counted = true; played.put(cur.yt, ++playSeq); } }
 
     /** Not-yet-played songs a little faster than c (just above the tolerance, up to +pushMax): the smallest step up. */
     Match nudge(double c, Song excl) {
@@ -225,12 +238,16 @@ public class Engine {
      */
     public Action tick(double c, double pos, boolean ended) {
         if (songs.isEmpty()) { status = "No YouTube Music songs in the library."; return null; }
+        // unsure or standing: keep using your last real pace so the music carries on
+        if (c >= 40) lastGood = c; else if (lastGood > 0) c = lastGood;
+        if (cur != null && (ended || pos - entryPos >= PLAYED_S)) markPlayed();
         if (cur == null) {
             if (c < 40) { status = c < 0 ? "Reading your pace…" : "Start running: waiting for steps"; return null; }
             List<Match> cs = candidates(c, null);
             Match b = bestOf(cs);
-            if (b == null) { status = "Nothing fits " + Math.round(c) + " steps/min"; return null; }
-            return begin(choose(cs), 0, 0, "start");
+            Match first = b != null ? choose(cs) : closest(c, null);
+            if (first == null) { status = "No playable song"; return null; }
+            return begin(first, 0, 0, "start");
         }
         if (c < 40) { plan = null; status = c < 0 ? "Reading your pace…" : "Standing: keeping the song"; return null; }
         cadHist.addLast(c); while (cadHist.size() > 90) cadHist.pollFirst();
@@ -242,7 +259,9 @@ public class Engine {
         boolean ok = mc != null;
         List<Match> cs = candidates(c, cur);
         Match best = bestOf(cs);
-        boolean needSwap = best != null && (!ok || (!st.hold && best.cost + st.mar <= mc.cost));
+        outTicks = ok ? 0 : outTicks + 1;
+        boolean changed = !ok && outTicks >= SWITCH_TICKS && pos - entryPos >= SWITCH_MIN_S;
+        boolean needSwap = best != null && (changed || (ok && !st.hold && best.cost + st.mar <= mc.cost));
         List<Match> pool = null; boolean rot = false;
         if (needSwap) pool = cs;                                         // pace changed: any song that fits
         else if (st.rotate && ok && best != null) { pool = cs; rot = true; } // steady pace: after the last chorus
@@ -255,18 +274,21 @@ public class Engine {
         else {
             boolean stillIn = false;
             if (plan != null) for (Match m : pool) if (m.s == plan.target) stillIn = true;
-            if (plan == null || plan.rot != rot || !stillIn) {
+            if (plan == null || plan.rot != rot || !stillIn || (!rot && changed && plan.T > pos)) {
                 Match x = choose(pool);
-                plan = new Plan(); plan.target = x.s; plan.rot = rot; plan.T = pickExit(pos, dirOf(x), rot);
+                plan = new Plan(); plan.target = x.s; plan.rot = rot; plan.T = !rot && changed ? pos : pickExit(pos, dirOf(x), rot);
             }
         }
         double dur = cur.dur;
         if (ended || (dur > 0 && pos >= dur - 1.5)) {
+            markPlayed();                                                  // it ran to its end: played
             Match nx = null;
             if (plan != null) { nx = match(plan.target, c); if (nx == null) nx = nudgeMatch(plan.target, c); }
             if (nx == null) nx = choose(cs);
             if (nx == null && ok) nx = mc;                                  // repeat only if nothing else fits
-            if (nx == null) { status = "Song ended; nothing fits " + Math.round(c) + " steps/min"; cur = null; return null; }
+            if (nx == null) nx = closest(c, cur);                           // never silence: the closest song
+            if (nx == null) nx = closest(c, null);
+            if (nx == null) { status = "Song ended; no playable song"; cur = null; return null; }
             return next(nx, pos, "song ended");
         }
         if (plan != null && pos >= plan.T - st.lead) {
@@ -291,9 +313,8 @@ public class Engine {
     Match nudgeMatch(Song s, double c) { Match n = nudge(c, cur); return n != null && n.s == s ? n : null; }
 
     private Action begin(Match x, double entry, int why, String reason) {
-        cur = x.s; curEff = x.eff; entryPos = entry; plan = null;
+        cur = x.s; curEff = x.eff; entryPos = entry; plan = null; counted = false; outTicks = 0;
         if (x.push) { pushSong = x.s; pushBase = cadHist.isEmpty() ? 0 : cadHist.peekLast(); } else pushSong = null;
-        played.put(x.s.yt, ++playSeq);
         status = "Playing " + x.s.title;
         return new Action(x.s, entry, reason + " (" + x.mode + ", off by " + Math.round(x.diff) + ")");
     }

@@ -126,7 +126,7 @@ class MotionCadence {
     // doubling needs hard (running) landings or a clear win.
     const cur = this.cur, r = cur ? c / cur : 1;
     if (cur && r > 0.43 && r < 0.59 && run && band(cur) >= 0.2 * band(c)) { c = near(cur); this.why += ' (held: still running-hard)'; }
-    if (cur && r > 1.7 && r < 2.3 && !run && band(cur) >= 0.35 * band(c)) { c = near(cur); this.why += ' (held: landings still soft)'; }
+    if (cur && cur >= 65 && r > 1.7 && r < 2.3 && !run && band(cur) >= 0.35 * band(c)) { c = near(cur); this.why += ' (held: landings still soft)'; }
     this.raw = c; this._accept(c, t);
   }
   _accept(c, t) {

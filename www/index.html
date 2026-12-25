@@ -950,7 +950,21 @@ async function importJSON(d){        // library.json (local songs), yt_library.j
 async function importFiles(files){
   const isJ=f=>/\.json$/i.test(f.name),audio=new Map(files.filter(f=>!isJ(f)).map(f=>[f.name,f]));let metas=[],bad=[],replace=new Set();
   for(const j of files.filter(isJ)){try{const d=JSON.parse(await j.text());const ms=await importJSON(d);if(d.playlistId)replace.add('youtube:'+d.playlistId);metas=metas.concat(ms)}catch(e){bad.push(j.name)}}
+  await analyseLoose(audio,metas,bad);
   await storeMetas(metas,replace,audio,bad);
+}
+// audio files that came without analysis (no library.json): measure them here on the phone
+async function analyseLoose(audio,metas,bad){
+  const A=window.RunDJAnalyzer;if(!A||!A.analyzeFile)return;
+  const done=new Set([...metas.map(m=>m.file),...allSongs.map(s=>s.file)]);
+  const todo=[...audio.values()].filter(f=>!done.has(f.name));let i=0,added=0;
+  for(const f of todo){
+    say('impmsg',`Analysing ${++i} of ${todo.length}: ${f.name}. Keep the app open.`);
+    await new Promise(r=>setTimeout(r,50));                       // let the message draw before the heavy work
+    try{const m=await A.analyzeFile(await f.arrayBuffer(),f.name);if(m){metas.push(m);added++}else{audio.delete(f.name);bad.push(`${f.name} (no tempo found)`)}}
+    catch(e){audio.delete(f.name);bad.push(`${f.name} (${e.message||e})`)}
+  }
+  if(added){const ch=A.rankEnergy([...allSongs,...metas]).filter(x=>allSongs.includes(x));if(ch.length)await tx('meta','readwrite',s=>ch.forEach(x=>s.put(clean(x))))}
 }
 async function storeMetas(metas,replace,audio=new Map(),bad=[]){
   const old=new Map(allSongs.map(s=>[s.file,s])),have=new Set(old.keys()),fileOf=new Set(metas.map(m=>m.file));

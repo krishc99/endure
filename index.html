@@ -1,0 +1,1313 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Run DJ</title>
+<style>
+:root{--bg:#fafaf7;--fg:#1c1c1a;--mut:#6b6b66;--card:#fff;--bd:#e2e2dc;--acc:#e8590c;--ok:#2b8a3e;--q:#b7791f;--track:#ecebe5;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--fg:#f0efe9;--mut:#9a9a92;--card:#201f1d;--bd:#33322e;--acc:#ff8a4c;--ok:#69db7c;--q:#ffd166;--track:#2c2b28}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,sans-serif}
+main{max-width:820px;margin:0 auto;padding:16px;display:grid;gap:14px}
+h1{font-size:20px;margin:4px 0 0}.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px}
+.lbl{font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.04em}
+.big{font-size:40px;font-weight:700;color:var(--acc);line-height:1;font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--acc)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+button,input[type=number],input[type=text],input[type=url],input[type=password]{font:inherit;color:var(--fg);background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:7px 12px}
+button{cursor:pointer}button.p{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+button.s{padding:1px 7px;font-size:12px}
+.set input[type=number],.set input[type=text],.set input[type=password]{width:100%}.en{width:58px;padding:2px 4px;font-size:12px}
+.np{font-size:18px;font-weight:600;margin:6px 0 2px}
+.bar{position:relative;height:10px;background:var(--track);border-radius:6px;margin:12px 0 6px}
+.fill{height:100%;background:var(--acc);border-radius:6px;width:0}
+.mk{position:absolute;top:-4px;width:2px;height:18px;background:var(--mut)}.mk.b{background:var(--q);width:3px}
+canvas#wave{width:100%;height:90px;display:block;margin-top:10px}
+.small{font-size:12px;color:var(--mut)}.pill{display:inline-block;padding:2px 9px;border-radius:99px;font-size:12px;border:1px solid var(--bd)}
+.q{color:var(--q);border-color:var(--q)}.ok{color:var(--ok);border-color:var(--ok)}
+ul{list-style:none;margin:0;padding:0;max-height:360px;overflow-y:auto}
+li{display:flex;justify-content:space-between;gap:8px;padding:5px 8px;border-radius:8px;opacity:.4;align-items:center}
+li.in{opacity:1}li.cur{background:var(--track);font-weight:600}
+#log{max-height:200px;overflow:auto;font-size:13px}#log div{padding:3px 0;border-bottom:1px solid var(--bd);white-space:nowrap}
+.set{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px}.set label{display:grid;gap:3px;font-size:12px;color:var(--mut)}
+.set label.ck{grid-template-columns:auto 1fr;align-items:center;align-self:end}
+.seg button{flex:1}button:disabled,input:disabled{opacity:.5}
+#ytbox{display:none;position:relative;width:100%;aspect-ratio:16/9;margin-top:10px;border-radius:8px;overflow:hidden;background:#000}
+.ytdeck{position:absolute;inset:0}.ytdeck iframe{width:100%;height:100%;border:0}
+</style></head><body><main>
+<div><h1>🏃 Run DJ</h1><div class="small" id="count"></div></div>
+<section class="card">
+  <div class="lbl">Cadence source</div>
+  <div class="row seg"><button id="src_manual" class="p">Manual</button><button id="src_motion">Phone motion</button><button id="src_ped">Step counter</button><button id="src_hc" class="andonly">Health Connect</button></div>
+  <div class="row" style="margin-top:10px"><span class="big" id="bpmv">150</span><span class="small" id="cadsub">steps / BPM · manual</span></div>
+  <input type="range" id="bpm" min="60" max="190" value="150">
+  <div id="livebox" style="display:none;margin-top:8px"><div class="small" style="display:flex;gap:8px;align-items:center"><span id="stepdot" style="width:12px;height:12px;border-radius:50%;background:var(--bd);flex:none;transition:background .08s"></span><span id="livestatus">—</span></div>
+    <div id="recbox" style="margin-top:8px;border-top:1px solid var(--bd);padding-top:8px">
+      <div class="small">Record a run to improve step detection: the raw motion and the steps the app counted, saved to a file you can share.</div>
+      <div class="row" style="justify-content:flex-start;margin-top:6px"><select id="carry"><option value="pocket">Phone in pocket</option><option value="hand">In hand, arm swinging</option><option value="held">Held steady (reading)</option><option value="armband">Armband / belt</option><option value="other">Other</option></select>
+        <button id="recbtn">● Record run</button><button id="recmark" style="display:none">Mark</button></div>
+      <div class="small" id="recstatus" style="margin-top:4px"></div></div></div>
+  <div id="hcbox" style="display:none;margin-top:8px">
+    <div class="row" style="justify-content:flex-start"><button id="hcconnect">Connect</button><button id="hctest">Test read</button></div>
+    <div class="small" id="hcstatus" style="margin-top:6px">Not connected.</div>
+  </div>
+  <div style="margin-top:10px"><button class="p" id="go">▶ Start</button></div>
+  <div id="bgbox" style="display:none;margin-top:12px;border-top:1px solid var(--bd);padding-top:10px">
+    <div class="lbl">Background mode · app closed, screen off</div>
+    <div class="small">Plays through the YouTube Music app (needs Premium) and keeps reading your pace from phone motion (or the step counter) with the screen locked. Songs switch with a short volume dip instead of a crossfade.</div>
+    <div class="row" style="justify-content:flex-start;margin-top:8px"><button id="bgstart" class="p">Start in background</button><button id="bgstop" style="display:none">Stop background</button><button id="bgsetup">Set up</button></div>
+    <div class="small" id="bgneeds" style="margin-top:6px"></div>
+    <div class="small" id="bgstatus" style="margin-top:4px"></div>
+  </div>
+</section>
+<section class="card"><div class="lbl">Library</div>
+  <div class="small" id="libstatus" style="margin:4px 0">Loading…</div>
+  <div class="row" style="flex-wrap:nowrap"><input id="plink" type="url" placeholder="Paste a YouTube Music, Spotify or Apple Music playlist link" style="flex:1;min-width:0"><button id="padd" class="p">Add</button></div>
+  <label class="small" style="display:flex;gap:6px;align-items:center;margin:6px 0"><input type="checkbox" id="autostart" checked> Start playing as soon as the first songs are ready</label>
+  <div class="small" id="pstatus"></div>
+  <div id="plists" style="margin:8px 0"></div>
+  <label class="small" style="display:flex;gap:6px;align-items:center;margin-bottom:8px">Play from
+    <select id="pool"><option value="all">All songs</option><option value="yt">YouTube Music only</option><option value="local">Local files only</option></select></label>
+  <div class="row" style="justify-content:flex-start"><button id="imp">Import songs…</button><button id="savelib">Save library file</button><button id="clearlib">Clear</button></div>
+  <input type="file" id="file" multiple accept=".json,application/json,audio/*" style="display:none">
+  <div class="small" id="impmsg" style="margin-top:6px"></div><div class="small" style="margin-top:6px">BPM data from Apple iTunes previews and <a href="https://getsongbpm.com" target="_blank" rel="noopener">GetSongBPM</a>. Synced lyrics from <a href="https://lrclib.net" target="_blank" rel="noopener">LRCLIB</a>.</div></section>
+<section class="card">
+  <div class="lbl">Now playing</div><div class="np" id="np">Press Start</div><div class="small" id="sub"></div><div id="ytbox"></div><div class="row" style="margin-top:8px;justify-content:flex-start"><button id="tap">Tap the beat</button><span class="small" id="tapv">Wrong BPM? Tap along 8+ times, then save.</span><button id="tapsave" class="p" style="display:none">Save</button></div>
+  <div class="bar"><div class="fill" id="fill"></div><div class="mk" id="mkmin"></div><div class="mk b" id="mkb" style="display:none"></div></div>
+  <div class="row"><span class="small" id="el"></span><span class="small">grey = min play time · amber = swap point</span></div>
+  <div id="pend" style="margin-top:8px"></div>
+  <canvas id="wave" width="800" height="90"></canvas>
+  <div class="small">waveform · green ticks = good exit points · grey = min play · amber = fade, which ends on the exit point</div>
+</section>
+<section class="card"><div class="lbl">Settings</div><div class="set">
+  <label>Tolerance ± BPM<input type="number" id="tol" value="6"></label>
+  <label>Min play (s)<input type="number" id="min" value="30"></label>
+  <label>Switch margin<input type="number" id="mar" value="3"></label>
+  <label>Shuffle range (cost)<input type="number" id="spread" value="4"></label>
+  <label>Crossfade (s)<input type="number" id="xf" value="4"></label>
+  <label>Swap timing<select id="swap"><option value="section">Section-aware</option><option value="bar">Phrase bars (beat-aligned)</option></select></label>
+  <label>Max wait for good exit (s)<input type="number" id="wait" value="20"></label>
+  <label>Step window (s)<input type="number" id="hcwin" value="120"></label>
+  <label>Treat data as stopped after (s)<input type="number" id="hcstale" value="240"></label>
+  <label>Health Connect poll (s)<input type="number" id="hcpoll" value="10"></label>
+  <label>Motion sensitivity: smallest step jolt (m/s²)<input type="number" id="mmin" value="0.5" step="0.1"></label>
+  <label>Step counter window (s)<input type="number" id="pedwin" value="10"></label>
+  <label>iTunes store country<input type="text" id="country" value="IN" maxlength="2"></label>
+  <label>Spotify client ID<input type="text" id="spid" placeholder="for Spotify links"></label>
+  <label>Spotify client secret<input type="password" id="spsec"></label>
+  <label>Double-time if energy ≥<input type="number" id="eHi" value="0.7" step="0.05" min="0" max="1"></label>
+  <label>…and detected BPM below<input type="number" id="bLow" value="100"></label>
+  <label>Half-time if energy ≤<input type="number" id="eLo" value="0.3" step="0.05" min="0" max="1"></label>
+  <label>…and detected BPM above<input type="number" id="bHigh" value="150"></label>
+  <label>GetSongBPM key (optional)<input type="text" id="gsbkey" placeholder="getsongbpm.com/api"></label>
+  <label>Energy weight (BPM)<input type="number" id="ew" value="3" step="0.5"></label>
+  <label>Half-time penalty<input type="number" id="htpen" value="4"></label>
+  <label>Alt-tempo min conf<input type="number" id="conf" value="0.5" step="0.1"></label>
+  <label class="ck"><input type="checkbox" id="hold" checked> Hold a song while it still fits</label>
+  <label class="ck"><input type="checkbox" id="bl"> Beat lock: the song follows your steps (own songs)</label>
+  <label>Follow your pace by up to (%)<input type="number" id="stretch" value="6" min="0" max="10"></label>
+  <label>Beat offset (ms)<input type="number" id="lat" value="80" step="10"></label>
+  <label>Pace-change fade (s)<input type="number" id="pxf" value="3" step="0.5" min="1" max="4"></label>
+  <label class="ck"><input type="checkbox" id="rotate" checked> Rotate songs at steady tempo</label>
+  <label class="ck"><input type="checkbox" id="half" checked> Half-time matching</label>
+  <label class="ck"><input type="checkbox" id="alt" checked> Use alt tempos</label></div></section>
+<section class="card"><div class="lbl">Your songs · bright = fits current cadence · ⚡ = energy 0–1 (editable) · ½ / ×2 fix a wrong BPM</div><ul id="list"></ul></section>
+<section class="card"><div class="lbl">Event log</div><div id="log"></div></section>
+</main>
+<script src="bridge.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const SILENT='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=';
+// ======================= YouTube decks =======================
+// A Deck looks like an <audio> element to the engine (src, currentTime, duration, ended, volume, play, pause,
+// 'loadedmetadata'), so the engine's crossfades, entry points and swaps work unchanged.
+// src 'yt:<videoId>' plays in an embedded YouTube player; anything else plays in a normal <audio>.
+// iPhone/iPad: web pages can't set an <audio> element's volume, and YouTube's embedded player ignores setVolume/mute.
+// So on iOS local files fade through Web Audio (a gain node per deck), and YouTube songs switch with a clean cut.
+const IOS=/iPad|iPhone|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+let ACX=null;
+let ytApi=null;
+const ytLoad=()=>ytApi||(ytApi=new Promise((res,rej)=>{
+  if(window.YT&&window.YT.Player)return res();
+  window.onYouTubeIframeAPIReady=()=>res();
+  const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';
+  s.onerror=()=>{ytApi=null;rej(new Error('could not load the YouTube player (offline?)'))};document.head.appendChild(s);
+}));
+const YT_ERR={2:'bad video id',5:'player error',100:'video removed or private',101:'embedding disabled by the owner',150:'embedding disabled by the owner',152:'player configuration error',153:'player configuration error'};
+let ytTop=1;
+class Deck{
+  constructor(n){
+    this.au=new Audio();this.n=n;this.mode='audio';this.vid=null;this.p=null;this.pReady=null;
+    this._vol=1;this._start=0;this._want=false;this._ended=false;this._state=-1;this._loaded=null;this._t=0;this._tAt=0;this._last=-1;
+    this.onerror=null;
+  }
+  _box(){   // both players share one 16:9 box; the one playing is on top
+    let el=document.getElementById('ytdeck'+this.n);
+    if(!el){el=document.createElement('div');el.id='ytdeck'+this.n;el.className='ytdeck';document.getElementById('ytbox').appendChild(el)}
+    return el;
+  }
+  _player(){
+    if(this.pReady)return this.pReady;
+    return this.pReady=ytLoad().then(()=>new Promise(res=>{
+      const holder=document.createElement('div');this._box().appendChild(holder);
+      this.p=new YT.Player(holder,{width:'100%',height:'100%',
+        playerVars:{playsinline:1,controls:0,disablekb:1,rel:0,fs:0,iv_load_policy:3,origin:location.origin},
+        events:{onReady:()=>res(this.p),onStateChange:e=>this._onState(e.data),onError:e=>this._onError(e.data)}});
+    })).catch(e=>{this.pReady=null;this._ended=true;log('⚠ '+e.message);throw e});
+  }
+  _onState(s){
+    this._state=s;
+    if(this.mode!=='yt')return;
+    if(s===1&&!this._want){                    // pre-buffering: got going, now park it at the entry point
+      this.p.pauseVideo();this.p.seekTo(this._start,true);
+    }else if(s===0)this._ended=true;
+  }
+  _onError(code){
+    if(this.mode!=='yt')return;
+    this._ended=true;this._want=false;
+    if(this.onerror)this.onerror(this,this.vid,code,YT_ERR[code]||('error '+code));
+  }
+  get src(){return this.mode==='yt'?'yt:'+this.vid:this.au.src}
+  set src(v){
+    if(typeof v==='string'&&v.startsWith('yt:')){
+      this.au.pause();this.mode='yt';this.vid=v.slice(3);this._start=0;this._t=0;this._tAt=performance.now();this._last=-1;
+      this._want=false;this._ended=false;
+      if(this.p&&this._loaded&&this._loaded!==this.vid)this.p.pauseVideo();
+    }else{
+      if(this.mode==='yt'){this._want=false;if(this.p)this.p.pauseVideo()}
+      this.mode='audio';this.au.src=v;
+    }
+  }
+  set preload(v){
+    this.au.preload=v;
+    if(this.mode==='yt'&&v==='auto'&&!IOS)setTimeout(()=>this._prebuffer(),0);   // after the engine sets the entry point (iOS: muting doesn't work there, so no silent pre-buffering)
+  }
+  get preload(){return this.au.preload}
+  async _prebuffer(){
+    if(this.mode!=='yt'||this._want)return;
+    const vid=this.vid;let p;try{p=await this._player()}catch(e){return}
+    if(this.mode!=='yt'||this._want||this.vid!==vid)return;
+    p.mute();this._loaded=vid;p.loadVideoById({videoId:vid,startSeconds:this._start});
+  }
+  addEventListener(ev,fn,opt){
+    if(this.mode==='yt'&&ev==='loadedmetadata')return fn();   // the engine only uses this to set the entry point
+    this.au.addEventListener(ev,fn,opt);
+  }
+  get currentTime(){
+    if(this.mode!=='yt')return this.au.currentTime;
+    if(!this.p||this._loaded!==this.vid||!this.p.getCurrentTime)return this._start;
+    const t=this.p.getCurrentTime()||0,now=performance.now();
+    if(t!==this._last){this._last=t;this._t=t;this._tAt=now}
+    return this._state===1?this._t+Math.min(1,(now-this._tAt)/1000):this._t;   // the player reports ~4×/s; fill the gaps
+  }
+  set currentTime(v){
+    if(this.mode!=='yt'){this.au.currentTime=v;return}
+    this._start=v;this._t=v;this._tAt=performance.now();
+    if(this.p&&this._loaded===this.vid)this.p.seekTo(v,true);
+  }
+  get duration(){
+    if(this.mode!=='yt')return this.au.duration;
+    return this.p&&this._loaded===this.vid&&this.p.getDuration?(this.p.getDuration()||0):0;
+  }
+  get ended(){return this.mode==='yt'?this._ended:this.au.ended}
+  // speed: own songs only (beat lock). The YouTube player only offers coarse steps, so it stays at 1×.
+  get playbackRate(){return this.mode==='yt'?1:this.au.playbackRate}
+  set playbackRate(v){if(this.mode!=='yt'){this.au.preservesPitch=true;this.au.playbackRate=v}}
+  get defaultPlaybackRate(){return this.mode==='yt'?1:this.au.defaultPlaybackRate}
+  set defaultPlaybackRate(v){if(this.mode!=='yt')this.au.defaultPlaybackRate=v}
+  get volume(){return this.mode==='yt'||this.gain?this._vol:this.au.volume}
+  set volume(v){
+    this._vol=v;
+    if(this.mode!=='yt'){if(this.gain)this.gain.gain.value=v;else this.au.volume=v;return}
+    if(this.p&&this.p.setVolume)this.p.setVolume(Math.round(v*100));
+  }
+  play(){
+    if(this.mode!=='yt'){
+      if(this.p)try{this.p.pauseVideo()}catch(e){}
+      if(IOS&&!this.gain)try{               // first play happens inside the Start tap, which iOS needs to allow audio
+        ACX=ACX||new (window.AudioContext||window.webkitAudioContext)();
+        const src=ACX.createMediaElementSource(this.au);this.gain=ACX.createGain();this.gain.gain.value=this._vol;
+        src.connect(this.gain).connect(ACX.destination);this.au.volume=1;
+      }catch(e){this.gain=null}
+      if(ACX&&ACX.state==='suspended')ACX.resume().catch(()=>{});
+      return this.au.play()}
+    this._want=true;this._ended=false;const vid=this.vid;
+    this._box().style.zIndex=++ytTop;document.getElementById('ytbox').style.display='block';
+    this._player().then(p=>{
+      if(!this._want||this.vid!==vid)return;
+      p.setVolume(Math.round(this._vol*100));p.unMute();
+      if(this._loaded===vid){if(Math.abs((p.getCurrentTime()||0)-this._start)>1.5&&this._state!==1)p.seekTo(this._start,true);p.playVideo()}
+      else{this._loaded=vid;p.loadVideoById({videoId:vid,startSeconds:this._start})}
+    }).catch(()=>{});
+    return Promise.resolve();
+  }
+  pause(){
+    this.au.pause();
+    if(this.mode==='yt'){this._want=false;if(this.p&&this.p.pauseVideo)this.p.pauseVideo()}
+  }
+}
+const AU=[new Deck(0),new Deck(1)];
+let stepT=[],pc=0,lockErr=[],outSince=null,curMult=1,rateCur=1,songsSincePush=0,pushState=null,lockMsg='';
+let ai=0,songs=[],cur=null,pend=null,boundary=null,lastEl=0,timer=null,fadeT=null,lastKey='',listKey='',ver=0,base=0,plan=null,armT=null,fading=false,fadeStart=0,fadeLen=0,fadeNew=null,fadeOld=null,prepId=null,prepSp=0,curEff=0,keep=null,rng=Math.random,played=new Map(),playSeq=0,cadHist=[],pushSong=null,pushBase=0,nudgeLog=null,counted=false;
+const S=()=>({tol:+$('tol').value,min:+$('min').value,mar:+$('mar').value,spread:+$('spread').value,rotate:$('rotate').checked,hold:$('hold').checked,push:true,pushMax:5,bl:$('bl').checked,stretch:+$('stretch').value,lat:+$('lat').value,pxf:+$('pxf').value,xf:+$('xf').value,
+  ew:+$('ew').value,swap:$('swap').value,wait:+$('wait').value,htpen:+$('htpen').value,conf:+$('conf').value,half:$('half').checked,alt:$('alt').checked});
+const cadNow=()=>cadence();
+let resetCadence=()=>{};
+const fmt=s=>`${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')}`;
+const log=m=>{const d=document.createElement('div');d.textContent=m;$('log').prepend(d)};
+const logOnce=(k,m)=>{if(k!==lastKey){lastKey=k;log(m)}};
+const name=s=>s.artist?`${s.title} — ${s.artist}`:s.title;
+
+// How can this song fit cadence c? Tries 1:1 first; half-time (runner takes 2 steps per beat) costs a penalty.
+// cost = distance + penalties - energy bonus. null if nothing is within tolerance.
+function match(s,c,tolO){
+  if(s.bad)return null;
+  const st=S(),tol=tolO==null?st.tol:tolO;let r=null;
+  const cands=[{b:s.bpm,pen:0,alt:false}];
+  if(st.alt)for(const a of s.alts||[])if(a.conf>=st.conf)cands.push({b:a.bpm,pen:1,alt:true});
+  const modes=[[1,0,'1:1']];if(st.half)modes.push([2,st.htpen,'half-time']);
+  for(const k of cands)for(const [mult,pen,mode] of modes){
+    const diff=Math.abs(k.b*mult-c);
+    if(diff<=tol){const cost=diff+k.pen+pen-st.ew*s.energy;
+      if(!r||cost<r.cost)r={cost,diff,tempo:k.b,mode:mode+(k.alt?', alt tempo':'')}}
+  }
+  return r;
+}
+// Push: a song 3-5 BPM faster than your pace (any not played recently), offered every third song when you're steady
+function pushCandidates(c,excl){
+  const st=S(),out=[];
+  for(const s of songs){
+    if(s===excl||s.bad)continue;
+    const ks=[{b:s.bpm,pen:0}];if(st.alt)for(const a of s.alts||[])if(a.conf>=st.conf)ks.push({b:a.bpm,pen:1});
+    let best=null;
+    for(const k of ks)for(const [mult,pen,mode] of (st.half?[[1,0,'1:1'],[2,st.htpen,'half-time']]:[[1,0,'1:1']])){
+      const up=k.b*mult-c;
+      if(up>=3&&up<=5.5){const m={cost:Math.abs(up-4)+k.pen+pen-st.ew*s.energy,diff:up,tempo:k.b,mode:mode+', push',push:true};if(!best||m.cost<best.cost)best=m}
+    }
+    if(best)out.push({s,m:best});
+  }
+  return out;
+}
+// Your pace over the last minute: steady (range within 5) and not drifting down
+function paceTrend(){
+  const now=performance.now(),w=cadHist.filter(x=>now-x[0]<=60000);
+  if(w.length<20)return {steady:false,slowing:false};
+  const v=w.map(x=>x[1]),first=v.slice(0,15),last=v.slice(-15),avg=a=>a.reduce((x,y)=>x+y,0)/a.length;
+  const slowing=avg(last)-avg(first)<-1.5;
+  return {steady:Math.max(...v)-Math.min(...v)<=5&&!slowing,slowing};
+}
+const bestMatch=c=>{let r=null;for(const s of songs){const m=match(s,c);if(m&&(!r||m.cost<r.m.cost))r={s,m}}return r};
+const desc=m=>`${m.mode}, off by ${m.diff.toFixed(0)}`;
+
+const eff=m=>m.tempo*(m.mode.startsWith('half')?2:1);          // effective steps/min this match is for
+const gain=f=>[Math.sin(f*Math.PI/2),Math.cos(f*Math.PI/2)];    // [incoming, outgoing]: equal-power fade
+const lv=b=>b[3]==null?0.5:b[3];                                // bar = [time, exitScore, phraseStart, energy 0..1]
+const barAt=(s,t)=>{let r=s.bars[0];for(const b of s.bars){if(b[0]<=t)r=b;else break}return r};
+function highRuns(s){   // stretches of ≥3 bars with energy ≥0.75: the choruses / drops
+  if(s._hr)return s._hr;const runs=[];let st=null;
+  s.bars.forEach((b,i)=>{if(lv(b)>=.75){if(st===null)st=i}else if(st!==null){runs.push([st,i]);st=null}});
+  if(st!==null)runs.push([st,s.bars.length-1]);
+  return s._hr=runs.filter(r=>r[1]-r[0]>=3).map(r=>({start:s.bars[r[0]][0],end:s.bars[r[1]][0]}));
+}
+const dirOf=x=>{const r=eff(x.m)/curEff;return r>1.03?'up':r<.97?'down':'same'};
+const drv=b=>b[4]==null?lv(b):b[4];                            // bar[4]: how much drums/instruments are playing
+
+// ---- beat lock. The song's tempo follows your cadence (within ±stretch %), and each step nudges it so the next
+// beat lands on your next footfall. Own songs only (YouTube's player can't change speed smoothly) and only when the
+// song has beat data. Not during a push: that song is meant to be faster than you.
+const lockable=s=>!!(s&&!s.yt&&s.bars&&s.bars.length>4);
+const isPush=()=>!!(pushState&&cur===pushState.s);
+function targetRate(x,c){                                       // playback speed that puts this song at cadence c
+  const st=S();if(!st.bl||!x||x.s.yt||x.m.push||!c)return 1;
+  const r=c/eff(x.m),lim=st.stretch/100;return Math.min(1+lim,Math.max(1-lim,r));
+}
+function applyRate(){
+  const a=AU[ai];if(!cur||cur.yt||fading){return}
+  const st=S(),c=cadNow(),base=isPush()?1:targetRate({s:cur,m:{tempo:curEff/curMult,mode:curMult===2?'half-time':'1:1'}},c);
+  const lim=st.stretch/100+0.04,r=Math.min(1+lim,Math.max(1-lim,base*(isPush()||!st.bl?1:1+pc)));
+  if(Math.abs(r-(a.playbackRate||1))>0.0015){a.playbackRate=r}
+  rateCur=a.playbackRate||1;
+}
+// how far (in steps, -0.5..0.5) song position p is from the nearest step-beat; + = the music is ahead of your foot
+function phaseErr(s,p){
+  const B=s.bars;if(!B||B.length<2)return null;
+  const lens=[];for(let i=1;i<B.length;i++)lens.push(B[i][0]-B[i-1][0]);lens.sort((x,y)=>x-y);
+  const bar=lens[lens.length>>1],ta=240/bar,n=Math.max(1,Math.round(curEff/ta));   // steps per beat (2 = half-time, double-time)
+  let i=0;while(i<B.length-1&&B[i+1][0]<=p)i++;
+  const t0=B[i][0],L=i<B.length-1?B[i+1][0]-t0:bar,u=(p-t0)/(L/(4*n));
+  return u-Math.round(u);
+}
+// called by the phone each time a foot lands (t = performance.now() of the landing)
+function stepAt(t){
+  stepT.push(t);if(stepT.length>16)stepT.shift();
+  const st=S();if(!st.bl||!cur||fading||isPush()||!lockable(cur))return;
+  const a=AU[ai];if(a.paused)return;
+  const r=a.playbackRate||1,p=a.currentTime-((performance.now()-t)/1000+st.lat/1000)*r;   // what you heard as the foot landed
+  const e=phaseErr(cur,p);if(e==null)return;
+  lockErr.push(e);if(lockErr.length>8)lockErr.shift();
+  pc=Math.max(-0.04,Math.min(0.04,0.8*pc-0.12*e));             // music ahead -> slow down a touch, behind -> speed up
+  applyRate();
+  const ms=Math.round(lockErr.reduce((x,y)=>x+Math.abs(y),0)/lockErr.length*60000/cadNow());
+  lockMsg=lockErr.length>=4?`beat lock ±${ms} ms`:'';
+}
+// Entry for speeding up: a phrase start where the drums and instruments are coming in, not a stripped-down
+// (e.g. vocals-only) stretch. Earliest one nearly as good as the best, so we don't skip half the song for it.
+function buildEntry(s){
+  const B=s.bars,lim=.7*(s.dur||1e9),val=x=>0.5*lv(x)+0.5*drv(x),avg=a=>a.reduce((p,x)=>p+val(x),0)/a.length,c=[];
+  for(let i=0;i<B.length;i++){
+    const b=B[i];if(b[2]!==1||b[0]>lim)continue;
+    const nx=B.slice(i,i+4),pv=B.slice(Math.max(0,i-4),i);if(nx.length<2)continue;
+    const after=avg(nx),before=pv.length?avg(pv):after*0.6,thin=Math.min(drv(nx[0]),drv(nx[1]))<0.35;
+    c.push({t:b[0],sc:after+0.5*Math.max(0,after-before)-(thin?0.5:0)});
+  }
+  if(!c.length)return null;
+  const best=Math.max(...c.map(x=>x.sc));return c.find(x=>x.sc>=best-0.1*Math.abs(best)).t;
+}
+
+// ---- choosing the next song: every song that fits your pace is a candidate. Songs not yet played this run come first,
+// then the one played longest ago, so you hear every fitting song before any repeats. Among equals: the near-best match.
+const candidates=(c,excl)=>{const r=[];for(const s of songs){if(s===excl)continue;const m=match(s,c);if(m)r.push({s,m})}return r};
+const bestOf=a=>a.reduce((x,y)=>!x||y.m.cost<x.m.cost?y:x,null);
+const songKey=s=>s.file||s.yt||s.id;
+const lastPlayed=s=>played.has(songKey(s))?played.get(songKey(s)):-1;
+// nothing fits your pace: the closest song instead of silence, unplayed ones first
+function closest(c,excl){
+  const r=[];for(const s of songs){if(s===excl||s.bad)continue;const m=match(s,c,1e9);if(m)r.push({s,m})}
+  const un=r.filter(x=>lastPlayed(x.s)<0);return choose(un.length?un:r);
+}
+// a song counts as played once you have heard 30 s of it
+const PLAYED_S=30,SWITCH_AFTER_MS=5000,SWITCH_MIN_S=10;
+const markPlayed=()=>{if(cur&&!counted){counted=true;played.set(songKey(cur),++playSeq)}};
+function choose(cands){
+  if(!cands||!cands.length)return null;
+  const oldest=Math.min(...cands.map(x=>lastPlayed(x.s))),fresh=cands.filter(x=>lastPlayed(x.s)===oldest);
+  const b=bestOf(fresh),near=fresh.filter(x=>x.m.cost<=b.m.cost+S().spread);
+  return near[Math.floor(rng()*near.length)];
+}
+
+// ---- where in the NEW song does the fade-in land on the exit point?
+//  same/up tempo: its first high-energy section (the high carries straight into a chorus/drop)
+//  down tempo:   a phrase start whose energy is a bit below the outgoing song's
+function pickEntry(s,Lo,dir,xf){
+  let t=s.first_bar!=null?s.first_bar:0,why='its first bar';
+  if(s.bars&&s.bars.length){
+    if(dir==='down'){
+      const tg=Math.max(.2,Lo-.25),c=s.bars.filter(b=>b[2]===1&&b[0]<=.7*(s.dur||1e9));
+      if(c.length){t=c.reduce((a,b)=>Math.abs(lv(b)-tg)<Math.abs(lv(a)-tg)-1e-9?b:a)[0];why='a calmer section'}
+    }else if(dir==='up'){const e=buildEntry(s);if(e!=null){t=e;why='where the drums and instruments come in'}}
+    else{const h=highRuns(s)[0];if(h){t=h.start;why='its first chorus'}}
+  }else if(dir!=='down'&&(s.dur||0)>90){   // no section data: skip the intro and first verse instead of starting cold
+    const bar=240/(s.bpm||120);t=Math.round(Math.min(45,.25*s.dur)/bar)*bar;why='about a quarter in (no section data)'}
+  const sp=t-xf;return {tAlign:t,startPos:Math.max(0,sp),delay:Math.max(0,-sp),why};
+}
+// ---- where in the CURRENT song does the fade END?  The fade runs [T−xf, T].
+//  rot (steady tempo, another song fits): leave right after the LAST chorus ends, don't sit through the outro.
+//  'bar': first 8-bar phrase start.  'section': structure score + energy (high for same/up, lower for down),
+//  bonus for the bar right after a chorus ends; looks further ahead if the next stretch is a lull.
+function pickExit(s,el,st,dir,rot){
+  const tmin=Math.max(base+st.min,el+st.xf+0.3),c=s.bars.filter(b=>b[0]>=tmin);
+  if(!c.length)return null;
+  if(rot){
+    const hr=highRuns(s),last=hr[hr.length-1];
+    if(last)return last.end>=tmin?last.end:c[0][0];          // already past the last chorus → leave at the first chance
+    const len=AU[ai].duration||s.dur||0,tg=Math.max(tmin,.75*len),f=c.find(b=>b[0]>=tg&&b[2]===1)||c.find(b=>b[0]>=tg);
+    return f?f[0]:null;                                      // no chorus info: leave around 3/4 of the way through
+  }
+  if(st.swap==='bar')return (c.find(b=>b[2]===1)||c[0])[0];
+  const ends=highRuns(s).map(r=>r.end),afterChorus=b=>ends.some(e=>Math.abs(e-b[0])<0.02);
+  const val=b=>0.4*b[1]+0.6*(dir==='down'?1-lv(b):lv(b))+(dir!=='down'&&afterChorus(b)?0.35:0);
+  const pick=w=>c.filter(b=>b[0]<=c[0][0]+w).reduce((a,b)=>val(b)>val(a)+1e-9?b:a);
+  let b=pick(st.wait);
+  if(dir!=='down'&&b[3]!=null&&b[3]<.55)b=pick(st.wait*3);
+  return b[0];
+}
+// songs with no beat/section data: leave at the earliest allowed moment (rotation: about 3/4 through)
+const plainExit=(el,st,rot)=>{const tmin=Math.max(base+st.min,el+st.xf+0.3);return rot?Math.max(tmin,.75*(AU[ai].duration||cur.dur||0)):tmin};
+// next beat of the current song at or after media time t (the bar grid split in 4), or t itself without beat data
+function nextBeat(s,t){
+  const B=s.bars;if(!B||B.length<2)return t;
+  for(let i=0;i<B.length;i++){const L=(i<B.length-1?B[i+1][0]:B[i][0]+(B[i][0]-B[i-1][0]))-B[i][0];
+    for(let k=0;k<4;k++){const bt=B[i][0]+k*L/4;if(bt>=t)return bt}}
+  return t;
+}
+// fast: your pace changed, so the fade starts on the next beat and lasts pxf seconds (done well inside 5 s).
+// Tforce: leave at this point (the end of a pushed song's chorus).
+function makePlan(x,el,st,fast,Tforce){
+  const dir=dirOf(x),hasBars=cur.bars&&cur.bars.length,r=rateCur||1;
+  const fx=fast?Math.min(st.pxf,st.xf)||3:st.xf;
+  let T,fadeAt;
+  if(fast){fadeAt=hasBars?nextBeat(cur,el+0.05):el+0.05;T=fadeAt+fx*r}
+  else{
+    T=Tforce!=null?Math.max(Tforce,el+fx*r+0.3):(hasBars?pickExit(cur,el,st,dir,x.rot):plainExit(el,st,x.rot));
+    if(T==null||T>=(AU[ai].duration||cur.dur||1e9)-fx-1)return null;
+    fadeAt=T-fx*r;
+  }
+  const rn=targetRate(x,cadNow());
+  return {T,fadeAt,fx,fast:!!fast,forced:Tforce!=null,x,dir,rot:!!x.rot,entry:pickEntry(x.s,hasBars?lv(barAt(cur,T)):.5,dir,fx*rn)};
+}
+
+// Pre-load the next song on the idle player so the fade doesn't wait on the network/decoder
+function prep(x,entry){
+  const n=AU[1-ai];n.src=srcFor(x.s);n.preload='auto';n.volume=0;prepId=x.s.id;prepSp=entry.startPos;
+  if(entry.startPos>0.05)n.addEventListener('loadedmetadata',()=>{n.currentTime=entry.startPos},{once:true});
+}
+function fadeStep(){   // time-based, so the fade ends exactly xf seconds after it starts
+  const f=Math.min(1,(performance.now()-fadeStart)/(fadeLen*1000)),[gi,go]=gain(f);
+  fadeNew.volume=gi;fadeOld.volume=go;
+  if(f>=1){clearInterval(fadeT);fading=false;fadeOld.pause()}
+}
+function crossfade(x,entry,fx){
+  const xf=cur&&!(IOS&&(x.s.yt||cur.yt))?(fx!=null?fx:S().xf):0,old=AU[ai];ai=1-ai;const n=AU[ai],e=entry||{startPos:0,delay:0};   // first song starts at full volume
+  if(!(prepId===x.s.id&&prepSp===e.startPos)){
+    n.src=srcFor(x.s);
+    if(e.startPos>0.05)n.addEventListener('loadedmetadata',()=>{n.currentTime=e.startPos},{once:true});
+  }
+  prepId=null;n.volume=xf>0?0:1;
+  const rn=targetRate(x,cadNow());if(!x.s.yt){n.defaultPlaybackRate=rn;n.playbackRate=rn}
+  const go=()=>n.play().catch(err=>log('⚠ playback blocked: '+err.message));
+  e.delay>0?setTimeout(go,e.delay*1000):go();
+  clearInterval(fadeT);fading=false;
+  if(xf>0){fadeNew=n;fadeOld=old;fadeLen=xf;fadeStart=performance.now();fading=true;fadeT=setInterval(fadeStep,40)}else old.pause();
+  cur=x.s;counted=false;curEff=eff(x.m);curMult=x.m.mode.startsWith('half')?2:1;rateCur=x.s.yt?1:(n.playbackRate||1);pc=0;lockErr=[];lockMsg='';outSince=null;
+  if(x.m.push){                                                 // the push: remember your pace, and where its chorus ends
+    const sp=e.startPos||0,hr=x.s.bars&&x.s.bars.length?highRuns(x.s):[],ch=hr.find(h=>h.end>sp+8);
+    pushState={s:x.s,base:cadNow(),target:eff(x.m),chorusEnd:ch?ch.end:sp+60};songsSincePush=0;
+  }else{pushState=null;songsSincePush++}
+  pend=null;keep=null;boundary=null;plan=null;disarm();base=e.startPos;lastEl=e.startPos;lastKey='';
+}
+function disarm(){clearInterval(armT);armT=null}
+function armCheck(){   // 25 ms poll while a swap is planned, so the fade starts on time
+  if(!plan||!cur){disarm();return}
+  if(fading)return;
+  if(AU[ai].currentTime>=plan.fadeAt){const p=plan;log(`🔀 fading to ${name(p.x.s)} (${desc(p.x.m)}) over ${p.fx}s; it enters at ${p.entry.why}`);crossfade(p.x,p.entry,p.fx);render()}
+}
+function arm(){if(!armT)armT=setInterval(armCheck,25)}
+const dirTxt={same:'same tempo',up:'tempo up',down:'tempo down'};
+
+function loop(){
+  const b=cadNow(),st=S();
+  cadHist.push([performance.now(),b]);while(cadHist.length&&performance.now()-cadHist[0][0]>90000)cadHist.shift();
+  if(!cur){
+    const cs=candidates(b,null),bc=bestOf(cs);
+    if(bc){const x=choose(cs);log(`▶ start: ${name(x.s)} (${desc(x.m)})`);crossfade(x)}
+    else if(b>0&&closest(b,null)){const x=closest(b,null);log(`▶ nothing fits ${b} BPM: starting the closest, ${name(x.s)} (${desc(x.m)})`);crossfade(x)}
+    else logOnce('hole',`⏹ silence: nothing fits ${b} BPM`);
+    return render();
+  }
+  const a=AU[ai],el=a.currentTime,len=a.duration||cur.dur||1e9;
+  if(el-base>=PLAYED_S||a.ended)markPlayed();
+  if(fading){lastEl=el;return render()}   // never start a second fade on top of a running one
+  const tr=paceTrend(),now=performance.now();
+  // The playing song stays while your pace is within what it can follow (beat lock stretches it by up to ±stretch %).
+  // A pushed song stays while you keep at least the pace you had when it started.
+  let mc=match(cur,b,Math.max(st.tol,st.bl&&!cur.yt?st.stretch/100*b:0)),forceT=null;
+  if(isPush()){
+    if(b>=pushState.target-2||b>=pushState.base+2.5){log(`💪 you sped up to ${Math.round(b)}: staying with ${cur.title}`);pushState=null}
+    else if(b<pushState.base-4){log(`↘ you slowed down: back to matching your pace`);pushState=null;mc=null}
+    else{mc=mc||{cost:0,diff:Math.abs(pushState.target-b),tempo:curEff/curMult,mode:'push'};forceT=pushState.chorusEnd}
+  }
+  const ok=!!mc,cs=candidates(b,cur),bc=bestOf(cs);
+  // a change of pace counts once the song has been out of range for 5 s and has played for 10 s
+  if(ok)outSince=null;else if(outSince==null)outSince=now;
+  const changed=!ok&&now-outSince>=SWITCH_AFTER_MS&&el-base>=SWITCH_MIN_S;
+  let pool=null,rot=false,fast=false;
+  if(changed&&bc){pool=cs;fast=true}                         // your pace changed: switch now (within ~4 s)
+  else if(changed&&bc&&!st.hold)pool=cs;
+  else if(forceT!=null){pool=cs.length?cs:null;rot=true}    // you held your pace through a push: back to matching after its chorus
+  else if(ok&&bc&&!st.hold&&bc.m.cost+st.mar<=mc.cost)pool=cs;
+  else if(st.rotate&&ok&&bc){                                 // steady: after the last chorus, on to another fitting song
+    const close=cs.filter(x=>x.m.diff<3);pool=close.length?close:cs;rot=true}   // (a faster song is kept for the push turns)
+  // every third song at a steady pace: one that's 3-5 BPM faster, to push you on
+  if(rot&&forceT==null&&!isPush()&&songsSincePush>=2&&tr.steady){
+    const pc2=pushCandidates(b,cur);
+    if(pc2.length){pool=pc2;if(nudgeLog!==Math.round(b)){nudgeLog=Math.round(b);log(`⏫ steady at ${Math.round(b)}: next song is a little faster to push you on`)}}
+  }
+  if(pool&&pool.length){
+    if(!(keep&&keep.cur===cur&&keep.rot===rot&&keep.fast===fast&&pool.some(x=>x.s===keep.s)))keep={cur,rot,fast,s:choose(pool).s};   // pick once, stay stable
+    pend=pool.find(x=>x.s===keep.s);pend.rot=rot;pend.fast=fast;
+  }else{pend=null;keep=null}
+  applyRate();
+  if(a.ended||el>=len-st.xf-0.5){   // song is about to end anyway: fade so it finishes with the file
+    let nx=pend;plan=null;disarm();markPlayed();   // it ran to its end: played, even if it came in late
+    if(!nx)nx=choose(cs)||(ok?{s:cur,m:mc}:null);         // repeat the same song only if nothing else fits
+    if(!nx&&b>0)nx=closest(b,cur)||closest(b,null);       // still moving and nothing fits: closest song, never silence
+    if(nx){const dir=dirOf(nx),en=pickEntry(nx.s,cur.bars&&cur.bars.length?lv(barAt(cur,el)):.5,dir,st.xf);
+      log(`⏭ song ending → ${name(nx.s)} (${desc(nx.m)}, ${dirTxt[dir]}), enters at ${en.why}`);crossfade(nx,en)}
+    else{log(`⏹ song ended, nothing fits ${b} BPM`);a.pause();cur=null}
+    return render();
+  }
+  if(!pend){plan=null;disarm();boundary=null;if(!ok)logOnce('out',`⚠ nothing fits ${b} BPM, playing out ${cur.title}`);lastEl=el;return render()}
+  if(!plan||plan.x.s!==pend.s||plan.rot!==!!pend.rot||plan.fast!==!!pend.fast||plan.forced!==(forceT!=null)){
+    plan=makePlan(pend,el,st,fast,forceT);if(plan)prep(plan.x,plan.entry);
+    if(plan&&fast)log(`⚡ pace changed to ${Math.round(b)}: switching to ${name(pend.s)} now (${plan.fx}s fade)`);
+  }else plan.x=pend;
+  if(plan){
+    boundary=plan.T;arm();
+    logOnce('p'+pend.s.id+'|'+Math.round(plan.T),`⏳ ${plan.rot?'rotating to':'queued'} ${name(pend.s)} (${desc(pend.m)}, ${dirTxt[plan.dir]}): fade ${fmt(plan.fadeAt)}→${fmt(plan.T)}, enters at ${plan.entry.why} (${fmt(plan.entry.tAlign)})`);
+    if(el>=plan.fadeAt)armCheck();
+  }else{boundary=null;logOnce('n'+pend.s.id,`⏳ ${name(pend.s)} waiting: no exit point before the song ends`)}
+  lastEl=el;render();
+}
+
+function draw(){
+  const c=$('wave'),g=c.getContext&&c.getContext('2d');if(!g)return;
+  const W=c.width,H=c.height,cs=getComputedStyle(document.documentElement),col=v=>cs.getPropertyValue(v).trim();
+  g.clearRect(0,0,W,H);if(!cur||!cur.wave)return;
+  const a=AU[ai],len=a.duration||cur.dur||1,x=t=>t/len*W,n=cur.wave.length,el=a.currentTime;
+  for(let i=0;i<n;i++){const done=i/n*len<el,h=Math.max(1,cur.wave[i]/100*H*0.9);g.globalAlpha=done?1:.4;g.fillStyle=done?col('--acc'):col('--mut');g.fillRect(i/n*W,(H-h)/2,Math.max(1,W/n-1),h)}
+  g.globalAlpha=.7;g.fillStyle=col('--ok');(cur.bars||[]).forEach(b=>{if(b[1]>=.6)g.fillRect(x(b[0]),0,2,10)});
+  g.globalAlpha=1;g.fillStyle=col('--mut');g.fillRect(x(base+S().min),0,2,H);
+  if(plan){g.fillStyle=col('--q');g.globalAlpha=.25;g.fillRect(x(plan.fadeAt),0,x(plan.T)-x(plan.fadeAt),H);g.globalAlpha=1;g.fillRect(x(plan.T),0,3,H)}
+  g.fillStyle=col('--fg');g.fillRect(x(el),0,2,H);
+}
+
+function render(){
+  const st=S(),b=cadNow(),a=AU[ai],len=cur?(a.duration||cur.dur||0):0,el=cur?a.currentTime:0;
+  $('bpmv').textContent=Math.round(b);$('cadsub').textContent=src==='hc'?'steps / min · Health Connect':src==='motion'?'steps / min · phone motion':src==='ped'?'steps / min · step counter':'steps / BPM · manual';
+  const mc=cur&&match(cur,b);
+  $('np').textContent=cur?name(cur):(timer?'Silence':'Press Start');
+  $('sub').textContent=cur?`${cur.bpm} BPM (${cur.src}) · ⚡${cur.energy.toFixed(2)} · `+(mc?desc(mc):'out of range')
+    +(isPush()?' · push':!cur.yt&&Math.abs(rateCur-1)>0.002?` · playing at ${(rateCur*100).toFixed(1)}%`:'')+(lockMsg?' · '+lockMsg:''):'';
+  $('ytbox').style.display=cur&&cur.yt?'block':'none';
+  $('fill').style.width=len?Math.min(100,el/len*100)+'%':'0';
+  $('mkmin').style.left=len?Math.min(100,(base+st.min)/len*100)+'%':'0';
+  const mb=$('mkb');if(cur&&boundary&&len){mb.style.display='block';mb.style.left=Math.min(100,boundary/len*100)+'%'}else mb.style.display='none';
+  $('el').textContent=cur?`${fmt(el)} / ${fmt(len)}`:'';
+  $('pend').innerHTML=pend?`<span class="pill q">Queued next</span> ${name(pend.s)} <span class="small">${desc(pend.m)}</span>`:(cur?'<span class="pill ok">No swap pending</span>':'');
+  // rebuild the list only when something relevant changed, so typing in an energy box isn't interrupted
+  const k=[b,cur&&cur.id,ver,JSON.stringify(st)].join('|');
+  if(k!==listKey){listKey=k;
+    $('list').innerHTML=songs.map(t=>{const m=match(t,b),alts=(t.alts||[]).map(x=>`${x.bpm}@${x.conf}`).join(', ');
+      return `<li class="${m?'in':''} ${t===cur?'cur':''}"><span>${t===cur?'▶ ':''}${t.title} <span class="small">${t.artist}${m&&m.mode!=='1:1'?' · '+m.mode:''}</span>${votesLine(t)}</span>
+      <span title="${[alts?'alt tempos: '+alts:'',t.tempo_src?'tempo: '+t.tempo_src+(t.tempo_conf!=null?' (conf '+t.tempo_conf+', '+t.tempo_agree+'/3 estimators agree)':''):''].filter(Boolean).join(' · ')}">${t.bpm} <span class="small">${t.src}</span> ⚡<input class="en" type="number" step="0.1" min="0" max="1" value="${t.energy.toFixed(2)}" onchange="setEn(${t.id},this.value)">
+      <button class="s" onclick="adj(${t.id},0.5)">½</button><button class="s" onclick="adj(${t.id},2)">×2</button></span></li>`}).join('')}
+}
+
+async function adj(id,f){const t=songs[id];t.bpm=Math.round(t.bpm*f*10)/10;t.src='edited';t.alts=[];ver++;await post('/api/bpm',{id,bpm:t.bpm});render()}
+async function setEn(id,v){const t=songs[id];t.energy=Math.min(1,Math.max(0,+v||0));t.eEdit=1;ver++;await post('/api/energy',{id,energy:t.energy})}
+$('go').onclick=()=>{
+  if(timer){clearInterval(timer);timer=null;AU.forEach(a=>a.pause());cur=null;plan=null;disarm();keepAwake(false);$('go').textContent='▶ Start';return render()}
+  AU.forEach(a=>{a.src=SILENT;a.play().catch(()=>{})});   // unlock playback inside the click
+  played=new Map();playSeq=0;cadHist=[];pushState=null;songsSincePush=0;outSince=null;resetCadence();$('go').textContent='⏹ Stop';keepAwake(true);log('— started —');loop();timer=setInterval(loop,1000);
+};
+['bpm','tol','min','mar','spread','xf','ew','htpen','conf','half','alt','wait','swap','rotate','hold','bl','stretch','lat','pxf'].forEach(id=>{$(id).oninput=render;$(id).onchange=render});
+setInterval(draw,100);
+// Cadence and foot landings from the phone's accelerometer.
+//
+// Why it works this way (learned from real recordings, see tools/replay_run.mjs):
+// A phone swinging in your hand or riding in a pocket moves at TWO rhythms: every step (the body bounces once per foot
+// landing) and every stride (the arm or thigh swings once per two steps). The old detectors looked for individual
+// jolts or for the shortest strong repeat, and on real runs they kept sliding to every other step: a hand-held run at a
+// steady 158 steps/min read 158, then 79, then 158 again. Once they had skipped one step they kept skipping (the
+// "too soon after the last step" guard grew with the slower reading), so the error held itself in place.
+//
+// So the two jobs are now separate:
+//  1. MotionCadence: HOW OFTEN your feet land. The spectrum of the last 5 s of motion. The step rate is the strongest
+//     rhythm; a rhythm at half of it (stride) or twice it (an echo of each landing) is only taken instead when the
+//     motion itself says so. Nothing is "folded" by number: 78 steps/min stays 78 when you walk that slowly. The
+//     evidence used: (a) how much of the motion repeats every step vs every other step, (b) how hard the landings
+//     are (running lands with several times the force of walking, so hard landings at a walking rhythm mean the
+//     rhythm is the stride, not the step). A switch to double or half needs 3 s of agreement; a normal change of
+//     pace follows in about 3 s.
+//  2. StepTracker: WHEN each foot lands. A step clock ticking at that cadence, pulled onto the real landings it
+//     sees (the sharp jolt nearest each tick). One event per step, evenly spaced, so the beat lock gets a steady
+//     rhythm on your footfalls. A landing too soft to see (the far leg in a pocket) is filled in by the clock.
+// Orientation doesn't matter (magnitude of acceleration), so pocket, hand and armband all work.
+
+const RATE = 100;                                  // resample rate (Hz)
+function median(a) { const s = [...a].sort((x, y) => x - y), n = s.length; return n ? (n % 2 ? s[n >> 1] : (s[n / 2 - 1] + s[n / 2]) / 2) : null; }
+
+class MotionCadence {
+  constructor(o = {}) {
+    this.win = o.win || 5000;          // ms of motion in each spectrum
+    this.minStd = o.minStd || 0.35;    // m/s²: quieter than this for 1.5 s = standing still
+    this.runI = o.runI || 4.0;         // m/s²: motion this strong is running (walking is well below)
+    this.lo = 45; this.hi = 235;       // steps/min we look for
+    this.n = Math.round(this.win / 1000 * RATE);
+    this.buf = new Float64Array(Math.round(8 * RATE)); this.len = 0; this.head = 0;   // ring of |a| at 100 Hz
+    this.gt = null; this.prev = null; this.lastCalc = 0;
+    this.est = [];                     // recent accepted estimates (steps/min)
+    this.cur = null;                   // smoothed cadence; 0 = still; null = not known yet
+    this.pend = null;                  // a big change waiting to be confirmed: {c, since, vals}
+    this.still = 0;                    // ms the phone has been quiet
+    this.std = 0; this.intensity = 0; this.quality = 0; this.raw = null; this.why = '';
+    const w = new Float64Array(this.n); for (let i = 0; i < this.n; i++) w[i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (this.n - 1));
+    this.hann = w;
+  }
+  push(t, ax, ay, az) {
+    const m = Math.sqrt(ax * ax + ay * ay + az * az);
+    if (this.prev == null) { this.prev = [t, m]; this.gt = t; }
+    const [pt, pm] = this.prev;
+    if (t - pt > 500) this.gt = t;                                  // a gap in the data: don't interpolate across it
+    while (this.gt <= t) {
+      const f = t > pt ? Math.max(0, (this.gt - pt) / (t - pt)) : 1;
+      this._put(pm + (m - pm) * f); this.gt += 1000 / RATE;
+    }
+    this.prev = [t, m];
+    if (t - this.lastCalc >= 250 && this.len >= 2.5 * RATE) { this._calc(t, t - this.lastCalc); this.lastCalc = t; }
+  }
+  _put(v) { this.buf[this.head] = v; this.head = (this.head + 1) % this.buf.length; if (this.len < this.buf.length) this.len++; }
+  _last(n) {                                                         // newest n samples, oldest first
+    n = Math.min(n, this.len); const out = new Float64Array(n), L = this.buf.length;
+    for (let i = 0; i < n; i++) out[i] = this.buf[(this.head - n + i + L) % L];
+    return out;
+  }
+  // power of x at f steps/min (Goertzel)
+  _pow(x, w, f) {
+    const k = 2 * Math.cos(2 * Math.PI * f / 60 / RATE); let s1 = 0, s2 = 0;
+    for (let i = 0; i < x.length; i++) { const s0 = x[i] * w[i] + k * s1 - s2; s2 = s1; s1 = s0; }
+    return s1 * s1 + s2 * s2 - k * s1 * s2;
+  }
+  // How strongly the last 3 s repeat at any step or stride period: about 0.2 or less for noise, 0.4+ while moving
+  _rhythm() {
+    const x = this._last(3 * RATE), n = x.length; let mean = 0; for (const v of x) mean += v; mean /= n;
+    for (let i = 0; i < n; i++) x[i] -= mean;
+    let best = 0;
+    for (let L = Math.round(60 / this.hi * RATE); L <= Math.round(60 / this.lo * RATE) && L < n / 2; L += 2) {
+      let a = 0, b = 0, c = 0; for (let i = 0; i + L < n; i++) { a += x[i] * x[i + L]; b += x[i] * x[i]; c += x[i + L] * x[i + L]; }
+      best = Math.max(best, a / Math.sqrt(b * c + 1e-12));
+    }
+    return best;
+  }
+  _calc(t, dt) {
+    // standing still? (last 1.5 s quiet)
+    const sh = this._last(1.5 * RATE); let sm = 0; for (const v of sh) sm += v; sm /= sh.length;
+    let se = 0; for (const v of sh) se += (v - sm) ** 2; this.std = Math.sqrt(se / sh.length);
+    // Quiet = the phone barely moves, or it moves a little but with no step rhythm left in the last 3 s
+    // (shifting your weight, putting the phone away). Cadence goes to 0 after 1.5 s of quiet.
+    this.rhythm = this.std < this.minStd ? 0 : this._rhythm();
+    if (this.std < this.minStd || (this.std < 1.5 && this.rhythm < 0.35)) {
+      this.still += dt;
+      if (this.still >= 1500) { this.cur = 0; this.est = []; this.pend = null; }
+      return;
+    }
+    this.still = 0;
+    const x = this._last(this.n), n = x.length;
+    let mean = 0; for (const v of x) mean += v; mean /= n;
+    let e = 0; for (let i = 0; i < n; i++) { x[i] -= mean; e += x[i] * x[i]; }
+    this.intensity = Math.sqrt(e / n);
+    const w = n === this.n ? this.hann : Float64Array.from({ length: n }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)));
+    // spectrum on a 1 step/min grid from 20 to 480 (so half and double of every candidate are on it)
+    const F0 = 20, F1 = 480, P = new Float64Array(F1 + 2);
+    for (let f = F0; f <= F1 + 1; f++) P[f] = this._pow(x, w, f);
+    const band = c => { let b = 0; const a = Math.max(F0, Math.round(c * 0.97)), z = Math.min(F1, Math.round(c * 1.03)); for (let f = a; f <= z; f++) b = Math.max(b, P[f]); return b; };
+    const near = c0 => {                                             // strongest rhythm within ±10 % of c0, refined
+      let k = Math.max(F0 + 1, Math.round(c0 * 0.9)); const z = Math.min(F1, Math.round(c0 * 1.1));
+      for (let f = k; f <= z; f++) if (P[f] > P[k]) k = f;
+      const d = P[k - 1] - 2 * P[k] + P[k + 1]; return k + (d < 0 ? 0.5 * (P[k - 1] - P[k + 1]) / d : 0);
+    };
+    let fk = this.lo, tot = 0, cnt = 0;
+    for (let f = this.lo; f <= this.hi; f++) { if (P[f] > P[fk]) fk = f; tot += P[f]; cnt++; }
+    const peak = P[fk];
+    this.quality = peak / (tot / cnt);                               // how clear the rhythm is (≥ 3: clear)
+    if (this.quality < 3 || this.rhythm < 0.35) { this.why = 'unclear'; return; }          // fumbling with the phone etc.: keep the last value
+    const d = P[fk - 1] - 2 * P[fk] + P[fk + 1];
+    const fs = fk + (d < 0 ? 0.5 * (P[fk - 1] - P[fk + 1]) / d : 0); // sub-grid peak
+    // Which rhythm is the step? fs, half of it, or double it.
+    // Running lands hard (here ≥ runI); walking, even fast, much more softly.
+    const run = this.intensity >= this.runI, half = fs / 2, dbl = fs * 2;
+    let c = fs; this.why = 'strongest rhythm';
+    if (fs >= 125) {
+      // A walk's landings echo at twice its rate. Soft motion with a real rhythm at half: that half is the step.
+      if (!run && half >= this.lo && band(half) >= 0.45 * peak) { c = half; this.why = 'soft landings, strong rhythm at half: walking'; }
+    } else if (dbl <= this.hi && band(dbl) >= 0.1 * peak) {
+      // The strongest rhythm is slow. It's the stride (arm or thigh swing, one per two steps) if the landings are
+      // running-hard, or if it's slower than anyone walks step by step (< 65/min) and steps show at twice it.
+      if (run && band(dbl) >= 0.12 * peak) { c = dbl; this.why = 'hard landings at a walking rhythm: that rhythm is the stride'; }
+      else if (fs < 65) { c = dbl; this.why = 'too slow for steps: that rhythm is the arm/leg swing'; }
+    }
+    // Stay with the current reading while it still has real support. Halving needs soft (walking) landings;
+    // doubling needs hard (running) landings or a clear win.
+    const cur = this.cur, r = cur ? c / cur : 1;
+    if (cur && r > 0.43 && r < 0.59 && run && band(cur) >= 0.2 * band(c)) { c = near(cur); this.why += ' (held: still running-hard)'; }
+    if (cur && cur >= 65 && r > 1.7 && r < 2.3 && !run && band(cur) >= 0.35 * band(c)) { c = near(cur); this.why += ' (held: landings still soft)'; }
+    this.raw = c; this._accept(c, t);
+  }
+  _accept(c, t) {
+    const cur = this.cur;
+    if (!cur) { this.est.push(c); if (this.est.length >= 2) this.cur = median(this.est); return; }
+    const r = c / cur;
+    if (r > 0.8 && r < 1.25) {                                       // normal pace change: follow, smoothed
+      this.pend = null; this.est.push(c); if (this.est.length > 5) this.est.shift();
+      this.cur = median(this.est); return;
+    }
+    // A big jump. Twice or half the current pace is almost always the rhythm being misread, not you, so it needs
+    // 3 s of steady agreement; any other big jump (run to walk) needs 1.5 s.
+    const oct = (r > 1.7 && r < 2.3) || (r > 0.43 && r < 0.59);
+    if (!this.pend || Math.abs(c / this.pend.c - 1) > 0.15) this.pend = { c, since: t, vals: [] };
+    this.pend.vals.push(c);
+    if (t - this.pend.since >= (oct ? 3000 : 1500)) { this.est = this.pend.vals.slice(-4); this.cur = median(this.est); this.pend = null; }
+  }
+  // Steps/min. 0 = still, null = not enough data yet.
+  cadence() { return this.cur; }
+}
+
+class StepTracker {
+  constructor(o = {}) {
+    this.minAmp = o.minAmp != null ? o.minAmp : 0.5;   // m/s²: smallest jolt that can count as a landing
+    this.ac = new MotionCadence({ minStd: o.minStd || 0.35, runI: o.runI });
+    this.raw = []; this.sm = []; this.base = null; this.lastT = 0;
+    this.minSince = Infinity; this.cand = null;
+    this.hits = [];              // recent landings seen: [t, height]
+    this.heights = [];           // heights of landings the clock locked onto
+    this.next = null;            // the step clock: time the next foot is expected to land
+    this.adj = 0;                // the clock's small learned correction to the period (fraction)
+    this.miss = 0;               // ticks in a row with no landing seen
+    this.steps = []; this.count = 0;
+    this.onStep = null;          // callback(t, virtual): t = time the foot landed. Comes ~0.5 s after the landing,
+                                 // once it is confirmed; use t, not the time of the call
+    this.onTick = null;          // callback(t): the clock's expected landing, called right when it is due (for display)
+    this._ticked = null;
+  }
+  push(t, ax, ay, az) {
+    this.ac.push(t, ax, ay, az);
+    const m = Math.sqrt(ax * ax + ay * ay + az * az);
+    const dt = this.lastT ? Math.min(0.1, Math.max(0.001, (t - this.lastT) / 1000)) : 0.016; this.lastT = t;
+    this.base = this.base == null ? m : this.base + (m - this.base) * (1 - Math.exp(-dt / 0.5));
+    this.raw.push([t, m - this.base]);
+    while (this.raw.length && this.raw[0][0] < t - 200) this.raw.shift();
+    const H = 35;                                                    // centred ±35 ms average
+    for (let k = this.raw.length - 1; k >= 0; k--) {
+      const tk = this.raw[k][0];
+      if (tk > t - H) continue;
+      if (this.sm.length && tk <= this.sm[this.sm.length - 1][0]) break;
+      let s = 0, n = 0; for (const [ti, v] of this.raw) if (Math.abs(ti - tk) <= H) { s += v; n++; }
+      this._sample(tk, s / n);
+      break;
+    }
+    this._clock(t);
+  }
+  // Landings: peaks of the smoothed jolt, confirmed by 80 ms of signal after them. Every reasonable peak is kept;
+  // the clock decides which one is the foot.
+  _sample(t, v) {
+    this.sm.push([t, v]); while (this.sm.length && this.sm[0][0] < t - 500) this.sm.shift();
+    this.minSince = Math.min(this.minSince, v);
+    if (this.cand && v > this.cand[1]) this.cand = [t, v];
+    else if (!this.cand && v >= this.minAmp) this.cand = [t, v];
+    if (this.cand && t - this.cand[0] >= 80) {
+      const [pt, ph] = this.cand; this.cand = null;
+      if (this.minSince < ph - 0.5 * this.minAmp) {
+        this.hits.push([this._landing(pt, ph), ph]); while (this.hits.length > 30) this.hits.shift();
+        this.minSince = Infinity;
+      }
+    }
+  }
+  // The peak is the hardest push, mid-stance; the foot landed earlier, where the jolt was rising through the middle
+  // of its range. That's the time reported.
+  _landing(pt, ph) {
+    const lo = Math.min(this.minSince, 0), level = lo + 0.45 * (ph - lo), sm = this.sm;
+    let i = sm.length - 1; while (i > 0 && sm[i][0] > pt) i--;
+    for (; i > 0 && pt - sm[i][0] < 300; i--) {
+      const [t1, v1] = sm[i - 1], [t2, v2] = sm[i];
+      if (v1 < level && v2 >= level) return t1 + (t2 - t1) * (level - v1) / (v2 - v1 || 1);
+    }
+    return pt - 40;
+  }
+  _clock(now) {
+    const c = this.ac.cadence();
+    if (!c) { this.next = null; this.adj = 0; this.miss = 0; return; }
+    const T0 = 60000 / c, T = T0 * (1 + this.adj), W = 0.4 * T;   // each landing is searched for within ±40 % of a step
+    const typ = this.heights.length >= 3 ? median(this.heights) : 0, floor = Math.max(this.minAmp, 0.3 * typ);
+    if (this.next == null) {                                         // start: lock onto the strongest recent landing
+      const recent = this.hits.filter(h => h[0] > now - 400 - 1.2 * T && h[0] < now - 400 && h[1] >= floor);
+      if (!recent.length) return;
+      const b = recent.reduce((p, q) => q[1] > p[1] ? q : p);
+      this.next = b[0] + T; this.heights.push(b[1]); return;
+    }
+    if (this.next < now - 3 * T) { this.next = null; return; }       // data gap: re-lock
+    if (now >= this.next && this._ticked !== this.next) { this._ticked = this.next; if (this.onTick) this.onTick(this.next); }
+    // wait until this landing's window has passed and any landing in it has been confirmed (a landing is timed up
+    // to 0.3 s before its peak, and the peak is confirmed 0.08 s after it)
+    if (now < this.next + W + 400) return;
+    const tp = this.next, cand = this.hits.filter(h => h[0] >= tp - W && h[0] <= tp + W && h[1] >= floor);
+    if (cand.length) {
+      const b = cand.reduce((p, q) => q[1] > p[1] ? q : p), err = b[0] - tp;
+      const at = tp + 0.5 * err;                                     // half-way: steadies left/right differences
+      this.adj = Math.max(-0.08, Math.min(0.08, this.adj + 0.1 * err / T0));
+      this.heights.push(b[1]); if (this.heights.length > 8) this.heights.shift();
+      this.miss = 0; this._emit(at, false); this.next = at + T;
+    } else {
+      this.miss++;
+      if (this.miss === 1) this._emit(tp, true);                     // one soft landing (far leg): fill it in
+      if (this.miss >= 3) { this.heights = this.heights.map(h => h * 0.7); this.next = null; this.adj = 0; return; }   // lost: re-lock
+      this.next = tp + T;
+    }
+  }
+  _emit(t, virt) {
+    this.steps.push([t, virt]); if (this.steps.length > 40) this.steps.shift();
+    this.count++;
+    if (this.onStep) this.onStep(t, virt);
+  }
+  // Steps/min. 0 = stopped, null = not enough data yet.
+  cadence() { return this.ac.cadence(); }
+  lastStep() { return this.steps.length ? this.steps[this.steps.length - 1][0] : null; }
+}
+if (typeof module !== 'undefined') module.exports = { MotionCadence, StepTracker, median };
+// ======================= phone-only additions =======================
+const native=window.RunDJNative&&window.RunDJNative.isNative?window.RunDJNative:null;
+const keepAwake=on=>{try{if(native)on?native.KeepAwake.keepAwake():native.KeepAwake.allowSleep()}catch(e){}};
+let src='manual',hcCad=null,hcOk=false,hcTimer=null,motionCad=null,pedCad=null;
+
+// ---- storage: songs live in IndexedDB so they survive app restarts
+let db=null,blobs={},urls={},allSongs=[];
+const idb=()=>db?Promise.resolve(db):new Promise((res,rej)=>{const r=indexedDB.open('rundj',1);
+  r.onupgradeneeded=()=>{r.result.createObjectStore('meta',{keyPath:'file'});r.result.createObjectStore('blob')};
+  r.onsuccess=()=>res(db=r.result);r.onerror=()=>rej(r.error)});
+const tx=(name,mode,fn)=>idb().then(d=>new Promise((res,rej)=>{
+  const t=d.transaction(name,mode);let out;
+  t.oncomplete=()=>res(out&&typeof out==='object'&&'result' in out?out.result:out);t.onerror=t.onabort=()=>rej(t.error);
+  out=fn(t.objectStore(name))}));
+const srcFor=s=>s.yt?'yt:'+s.yt:urls[s.file]||(urls[s.file]=URL.createObjectURL(blobs[s.file]));
+const clean=s=>{const {id,_hr,bad,...m}=s;if(m.pl&&!m.pls){m.pls=[m.pl]}delete m.pl;return m};
+const saveMeta=s=>{const m=clean(s);return tx('meta','readwrite',st=>st.put(m)).then(()=>{const o=allSongs.find(x=>x.file===m.file);if(o)Object.assign(o,m);fileSoon()})};
+const post=(p,o)=>saveMeta(songs[o.id]);                      // ½ / ×2 / energy / tap edits persist on the phone
+const say=(id,t)=>{$(id).textContent=t};
+const esc=t=>String(t==null?'':t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+// ---- playlists you added (YouTube Music / Spotify / Apple Music links, or yt_library.json files)
+let playlists=[];
+const loadPlaylists=()=>{try{playlists=JSON.parse(localStorage.getItem('rundj_playlists')||'[]')}catch(e){playlists=[]}};
+const savePlaylists=()=>{try{localStorage.setItem('rundj_playlists',JSON.stringify(playlists))}catch(e){}};
+function upsertPlaylist(p){const o=playlists.find(x=>x.id===p.id);if(o)Object.assign(o,p);else playlists.push({added:Date.now(),...p});savePlaylists();return playlists.find(x=>x.id===p.id)}
+const inPool=(m,pool)=>pool==='all'||(pool==='yt'?!!m.yt:pool==='local'?!m.yt:pool.startsWith('pl:')?(m.pls||[]).includes(pool.slice(3)):true);
+function renderPlaylists(){
+  const sel=$('pool'),cur0=sel.value;
+  sel.innerHTML='<option value="all">All songs</option><option value="yt">YouTube Music only</option><option value="local">Local files only</option>'+
+    playlists.map(p=>`<option value="pl:${esc(p.id)}">${esc(p.name)}</option>`).join('');
+  sel.value=[...sel.options].some(o=>o.value===cur0)?cur0:'all';
+  $('plists').innerHTML=playlists.map((p,i)=>{const n=allSongs.filter(m=>(m.pls||[]).includes(p.id)).length;
+    return `<div class="row" style="padding:4px 0;border-top:1px solid var(--bd)"><span><b>${esc(p.name)}</b> <span class="small">${esc(p.source)} · ${n} songs${p.skipped?` · ${p.skipped} skipped`:''}</span></span>
+    <span>${p.link?`<button class="s" onclick="refreshPlaylist(${i})">Refresh</button>`:''}<button class="s" onclick="removePlaylist(${i})">Remove</button></span></div>`}).join('');
+}
+
+async function loadLibrary(){
+  const metas=await tx('meta','readonly',s=>s.getAll()),keys=await tx('blob','readonly',s=>s.getAllKeys()),vals=await tx('blob','readonly',s=>s.getAll());
+  blobs={};keys.forEach((k,i)=>blobs[k]=vals[i]);
+  allSongs=metas.filter(m=>m.yt||blobs[m.file]).map(m=>{if(m.pl&&!m.pls)m.pls=[m.pl];return m});
+  renderPlaylists();
+  const pool=$('pool').value,nYt=allSongs.filter(m=>m.yt).length;
+  songs=allSongs.filter(m=>inPool(m,pool)).sort((a,b)=>(a.title||a.file).localeCompare(b.title||b.file)).map((m,i)=>({...m,id:i}));
+  say('count',`${songs.length} songs`);
+  say('libstatus',allSongs.length?`${allSongs.length} songs: ${allSongs.length-nYt} local, ${nYt} from YouTube Music. Playing from ${songs.length}.`
+    :'No songs yet. Paste a playlist link above, or Import library.json plus your audio files.');
+  ver++;render();
+}
+// a song that just finished analysing joins the library (and the running mix) without reloading everything
+function addLive(m){
+  const i=allSongs.findIndex(x=>x.file===m.file);if(i>=0)allSongs[i]=m;else allSongs.push(m);
+  const j=songs.findIndex(x=>x.file===m.file);
+  if(j>=0)Object.assign(songs[j],m,{id:songs[j].id});else if(inPool(m,$('pool').value))songs.push({...m,id:songs.length});
+  say('count',`${songs.length} songs`);ver++;
+}
+
+// ---- the library file: everything (playlists + every song's analysis) in one JSON on the phone
+const LIBFILE='RunDJ/rundj_library.json';
+let fileT=null;
+const fileSoon=()=>{clearTimeout(fileT);fileT=setTimeout(saveLibraryFile,4000)};
+async function libraryJSON(){const metas=await tx('meta','readonly',s=>s.getAll());
+  return JSON.stringify({version:2,app:'Run DJ',saved:new Date().toISOString(),playlists,songs:metas.map(clean)})}
+// Android 11+ doesn't let an app write to the public Documents folder, so that usually fails. The copy kept inside the
+// app is deleted with the app: "Save library file" therefore also opens the share sheet, so a backup can go to Files, Drive, etc.
+// (restore it with Import songs… → pick the file).
+let docsOk=(()=>{try{return localStorage.getItem('rundj_docs')!=='0'}catch(e){return true}})();
+async function shareLibraryCopy(data){
+  const FS=native&&native.Filesystem,SH=native&&native.Share;if(!FS||!SH)return false;
+  try{
+    await FS.writeFile({path:'rundj_library.json',data,directory:native.Directory.Cache,encoding:native.Encoding.UTF8});
+    const {uri}=await FS.getUri({path:'rundj_library.json',directory:native.Directory.Cache});
+    await SH.share({title:'Run DJ library',dialogTitle:'Keep a copy of your library',files:[uri]});return true;
+  }catch(e){return false}                       // closing the sheet counts as an error too
+}
+async function saveLibraryFile(manual){
+  const FS=native&&native.Filesystem;
+  if(!FS){if(manual)say('impmsg','The library file is saved inside the Android app only.');return}
+  const data=await libraryJSON();let dir=null,err='';
+  for(const d of docsOk?['Documents','Data']:['Data'])try{
+    await FS.writeFile({path:LIBFILE,data,directory:native.Directory[d],encoding:native.Encoding.UTF8,recursive:true});dir=d;break;
+  }catch(e){err=e.message||String(e);if(d==='Documents'){docsOk=false;try{localStorage.setItem('rundj_docs','0')}catch(x){}}}
+  if(manual){
+    if(dir==='Documents')say('impmsg',`Saved to Documents/${LIBFILE.split('/')[0]}/ on this phone (open it in Files).`);
+    else if(dir==='Data'){say('impmsg','Android does not let apps write to Documents here, so this copy is inside the app and is deleted if you uninstall it. Choose where to keep a backup…');
+      const ok=await shareLibraryCopy(data);say('impmsg',ok?'Backup shared. To restore later: Import songs… and pick that file.':'Saved inside the app only (no backup shared). Tap Save library file again to keep a copy elsewhere.')}
+    else say('impmsg','Could not save the library file: '+err);
+  }
+  return dir;
+}
+async function restoreLibraryFile(){
+  const FS=native&&native.Filesystem;if(!FS)return false;
+  for(const dir of ['Documents','Data'])try{
+    const r=await FS.readFile({path:LIBFILE,directory:native.Directory[dir],encoding:native.Encoding.UTF8});
+    const metas=await importJSON(JSON.parse(r.data));await storeMetas(metas,new Set());say('impmsg','Library restored from the saved library file.');return true;
+  }catch(e){}
+  return false;
+}
+
+async function importJSON(d){        // library.json (local songs), yt_library.json (one playlist) or rundj_library.json (everything)
+  const metas=Array.isArray(d)?d:(d.songs||[]);
+  if(d.playlistId){const id='youtube:'+d.playlistId;upsertPlaylist({id,name:d.playlist||'YouTube Music playlist',source:'youtube',link:'https://music.youtube.com/playlist?list='+d.playlistId});
+    metas.forEach(m=>{if(m.yt)m.pls=[id]})}
+  for(const p of d.playlists||[])upsertPlaylist(p);
+  return metas;
+}
+async function importFiles(files){
+  const isJ=f=>/\.json$/i.test(f.name),audio=new Map(files.filter(f=>!isJ(f)).map(f=>[f.name,f]));let metas=[],bad=[],replace=new Set();
+  for(const j of files.filter(isJ)){try{const d=JSON.parse(await j.text());const ms=await importJSON(d);if(d.playlistId)replace.add('youtube:'+d.playlistId);metas=metas.concat(ms)}catch(e){bad.push(j.name)}}
+  await analyseLoose(audio,metas,bad);
+  await storeMetas(metas,replace,audio,bad);
+}
+// audio files that came without analysis (no library.json): measure them here on the phone
+async function analyseLoose(audio,metas,bad){
+  const A=window.RunDJAnalyzer;if(!A||!A.analyzeFile)return;
+  const done=new Set([...metas.map(m=>m.file),...allSongs.map(s=>s.file)]);
+  const todo=[...audio.values()].filter(f=>!done.has(f.name));let i=0,added=0;
+  for(const f of todo){
+    say('impmsg',`Analysing ${++i} of ${todo.length}: ${f.name}. Keep the app open.`);
+    await new Promise(r=>setTimeout(r,50));                       // let the message draw before the heavy work
+    try{const m=await A.analyzeFile(await f.arrayBuffer(),f.name);if(m){metas.push(m);added++}else{audio.delete(f.name);bad.push(`${f.name} (no tempo found)`)}}
+    catch(e){audio.delete(f.name);bad.push(`${f.name} (${e.message||e})`)}
+  }
+  if(added){const ch=A.rankEnergy([...allSongs,...metas]).filter(x=>allSongs.includes(x));if(ch.length)await tx('meta','readwrite',s=>ch.forEach(x=>s.put(clean(x))))}
+}
+async function storeMetas(metas,replace,audio=new Map(),bad=[]){
+  const old=new Map(allSongs.map(s=>[s.file,s])),have=new Set(old.keys()),fileOf=new Set(metas.map(m=>m.file));
+  let added=0,nyt=0;const noAudio=[];let noMeta=0;
+  await tx('meta','readwrite',s=>{
+    // a re-imported playlist replaces its earlier version: songs you removed from it leave it
+    for(const o of allSongs)if(o.yt&&!fileOf.has(o.file)&&(o.pls||[]).some(p=>replace.has(p))){
+      o.pls=o.pls.filter(p=>!replace.has(p));if(o.pls.length)s.put(clean(o));else s.delete(o.file)}
+    for(const m0 of metas){const m=clean(m0);
+      if(m.yt){const o=old.get(m.file);
+        if(o){if(o.src==='edited')Object.assign(m,{bpm:o.bpm,src:'edited',alts:[]});if(o.eEdit)Object.assign(m,{energy:o.energy,eEdit:1});
+          m.pls=[...new Set([...(o.pls||[]),...(m.pls||[])])]}
+        s.put(m);added++;nyt++}
+      else if(audio.has(m.file)||have.has(m.file)){s.put(m);added++}else noAudio.push(m.file)}});
+  await tx('blob','readwrite',s=>{for(const [n,f] of audio){if(fileOf.has(n)||have.has(n))s.put(f,n);else noMeta++}});
+  say('impmsg',`Imported ${added} songs${nyt?` (${nyt} from YouTube Music)`:''}.`+(noAudio.length?` ${noAudio.length} library entries had no matching audio file (e.g. ${noAudio[0]}).`:'')
+    +(noMeta?` ${noMeta} audio files had no analysis in library.json and were skipped.`:'')+(bad.length?` Could not read: ${bad.join(', ')}.`:''));
+  await loadLibrary();fileSoon();
+}
+async function clearLibrary(){await tx('meta','readwrite',s=>s.clear());await tx('blob','readwrite',s=>s.clear());Object.values(urls).forEach(u=>URL.revokeObjectURL(u));urls={};
+  playlists=[];savePlaylists();say('impmsg','Library cleared.');await loadLibrary();saveLibraryFile()}
+
+// ---- add a playlist from a link: analyse every song on the phone, save as it goes, start playing early
+let analysing=false,cancelReq=false;
+async function addPlaylist(link){
+  const A=window.RunDJAnalyzer;
+  if(analysing){cancelReq=true;say('pstatus','Stopping after this song…');return}
+  if(!A){say('pstatus','The analyser is missing from this build.');return}
+  const p=A.parseLink(link);if(!p){say('pstatus',"That isn't a YouTube Music, Spotify or Apple Music playlist link.");return}
+  if(!native)say('pstatus','Note: outside the Android app most sites block these requests.');
+  analysing=true;cancelReq=false;$('padd').textContent='Stop';
+  const known=new Map();for(const m of allSongs)if(m.yt&&m.bpm){known.set(m.yt,m);known.set(A.songKey(m.title,m.artist),m)}
+  let plId=null,ready=0;const seen=new Set();
+  try{
+    const local=new Map();for(const m of allSongs)if(!m.yt&&m.bpm)local.set(A.songKey(m.title,m.artist),m);
+    const res=await A.analyzePlaylist(link,{country:($('country').value||'IN').toUpperCase(),spotify:{id:$('spid').value.trim(),secret:$('spsec').value.trim()},
+      getsongbpmKey:$('gsbkey').value.trim(),bpm:bpmOpts(),local,known,cancelled:()=>cancelReq},{
+      progress:t=>say('pstatus',t),
+      playlist:info=>{plId=info.id;upsertPlaylist({id:info.id,name:info.name,source:info.source,link});renderPlaylists();log(`➕ ${info.name}: ${info.total} songs to check`)},
+      song:async(meta,id)=>{
+        const o=allSongs.find(x=>x.file===meta.file)||{};
+        const m=clean({...o,...meta,pls:[...new Set([...(o.pls||[]),...(meta.pls||[]),id])]});
+        if(o.src==='edited')Object.assign(m,{bpm:o.bpm,src:'edited',alts:[]});
+        if(o.eEdit)Object.assign(m,{energy:o.energy,eEdit:1});
+        await tx('meta','readwrite',s=>s.put(m));seen.add(m.file);addLive(m);ready++;
+        if(ready%10===0){const ch=A.rankEnergy(allSongs);if(ch.length)await tx('meta','readwrite',s=>ch.forEach(x=>s.put(clean(x))));ch.forEach(addLive)}
+        if(ready===3&&$('autostart').checked&&!timer){log('▶ first songs are ready, starting');$('go').click()}
+        render();
+      }});
+    if(!cancelReq&&plId){     // songs no longer in this playlist leave it
+      const gone=allSongs.filter(m=>(m.pls||[]).includes(plId)&&!seen.has(m.file));
+      if(gone.length)await tx('meta','readwrite',s=>gone.forEach(m=>{m.pls=m.pls.filter(x=>x!==plId);if(m.pls.length||!m.yt)s.put(clean(m));else s.delete(m.file)}));
+    }
+    const ch=A.rankEnergy(allSongs);if(ch.length)await tx('meta','readwrite',s=>ch.forEach(x=>s.put(clean(x))));
+    upsertPlaylist({id:res.id,name:res.name,skipped:res.skipped.length,skippedList:res.skipped.slice(0,50)});
+    const chk=allSongs.filter(m=>(m.pls||[]).includes(res.id)&&m.src==='check').length;
+    say('pstatus',`${res.name}: ${res.added} analysed, ${res.reused} already known, ${res.skipped.length} skipped${chk?`, ${chk} marked "check" (tap the beat while they play)`:''}${cancelReq?' (stopped early)':''}.`);
+    res.skipped.slice(0,20).forEach(([t,why])=>log(`⤼ skipped ${t}: ${why}`));
+    await loadLibrary();await saveLibraryFile();
+  }catch(e){say('pstatus','Could not add the playlist: '+(e.message||e))}
+  finally{analysing=false;cancelReq=false;$('padd').textContent='Add'}
+}
+async function refreshPlaylist(i){const p=playlists[i];if(p&&p.link){$('plink').value=p.link;await addPlaylist(p.link)}}
+async function removePlaylist(i){
+  const p=playlists[i];if(!p||!confirm(`Remove “${p.name}”? Songs that are only in this playlist are removed too.`))return;
+  const mine=allSongs.filter(m=>(m.pls||[]).includes(p.id));
+  await tx('meta','readwrite',s=>mine.forEach(m=>{m.pls=m.pls.filter(x=>x!==p.id);if(m.pls.length||!m.yt)s.put(clean(m));else s.delete(m.file)}));
+  playlists.splice(i,1);savePlaylists();await loadLibrary();fileSoon();
+}
+
+// ---- cadence source: manual slider, or steps from Health Connect
+// Live sources: while the reading is unsure or you stop, keep using your last real pace so the music carries on.
+let lastGood=0;resetCadence=()=>{lastGood=0};
+const cadence=()=>{if(src==='manual')return +$('bpm').value;const c=src==='hc'?hcCad:src==='motion'?motionCad:pedCad;if(c>=40)lastGood=c;return Math.round(lastGood)};
+const SRCS=['manual','motion','ped','hc'];
+function setSrc(v){
+  src=v;SRCS.forEach(k=>$('src_'+k).classList.toggle('p',k===v));
+  $('bpm').disabled=v!=='manual';$('hcbox').style.display=v==='hc'?'block':'none';$('livebox').style.display=v==='motion'||v==='ped'?'block':'none';
+  try{localStorage.setItem('rundj_src',v)}catch(e){}
+  hcStop();motionStop();pedStop();motionCad=pedCad=null;lastGood=0;
+  if(v==='hc')hcStart();else if(v==='motion')motionStart();else if(v==='ped')pedStart();
+  render();
+}
+
+// ---- live source 1: phone motion (accelerometer). StepTracker (motion.js) gives the cadence (from the rhythm of the
+// last 5 s, so it doesn't jump between your step and stride rate) and one event per foot landing from its step clock:
+// the landing time goes to beat lock; the dot flashes when the clock expects each landing.
+let mDet=null,mTimer=null,mWall=0,dotT=null;
+function flashDot(virtual){const d=$('stepdot');if(d){d.style.background=virtual?'var(--q)':'var(--acc)';clearTimeout(dotT);dotT=setTimeout(()=>{d.style.background='var(--bd)'},120)}}
+function onMotion(e){
+  const a=e.accelerationIncludingGravity;if(!a||a.x==null||!mDet)return;
+  const now=performance.now();mWall=now;
+  let t=e.timeStamp;if(!(t>0)||Math.abs(t-now)>5000)t=now;   // some WebViews stamp events with wall-clock time
+  mDet.push(t,a.x,a.y,a.z);
+  if(rec)recSample(t,a);
+}
+function onStep(t,virtual){
+  if(!virtual&&typeof stepAt==='function')stepAt(t);
+  if(rec)rec.steps.push([Math.round(t-rec.t0),virtual?1:0]);
+}
+async function motionStart(){
+  mDet=new StepTracker({minAmp:+$('mmin').value||0.5});mDet.onStep=onStep;mDet.onTick=()=>flashDot(false);mWall=0;
+  try{if(typeof DeviceMotionEvent!=='undefined'&&typeof DeviceMotionEvent.requestPermission==='function'){
+    if(await DeviceMotionEvent.requestPermission()!=='granted'){say('livestatus','Motion permission denied.');return}}}catch(e){}
+  window.addEventListener('devicemotion',onMotion);say('livestatus','Waiting for motion data…');
+  mTimer=setInterval(motionTick,500);
+}
+function motionStop(){window.removeEventListener('devicemotion',onMotion);clearInterval(mTimer);mTimer=null;mDet=null;if(rec)recStop()}
+function motionTick(){
+  if(!mDet)return;
+  mDet.minAmp=+$('mmin').value||0.5;
+  if(!mWall||performance.now()-mWall>2500){motionCad=null;
+    say('livestatus',mWall?'The motion sensor stopped sending data.':'No motion data yet. This phone or WebView may not expose the accelerometer.');render();return}
+  const c=mDet.cadence(performance.now());motionCad=c;
+  say('livestatus',c==null?(mDet.count?`${mDet.count} steps · finding your rhythm…`:'Waiting for your first steps…'):c===0?'Stopped (cadence 0)':
+    `${Math.round(c)} steps/min · ${mDet.count} steps`+(typeof lockMsg!=='undefined'&&lockMsg?' · '+lockMsg:''));
+  if(rec){rec.cad.push([Math.round(performance.now()-rec.t0),c==null?null:Math.round(c*10)/10,cur?cur.title:null,Math.round((AU[ai].playbackRate||1)*1000)/1000]);recTick()}
+  render();
+}
+
+// ---- run recorder: raw motion + the steps and cadence the app found, saved as a JSON file to share.
+// Replaying these (tools/replay_run.mjs) is how the step detector gets tuned to real phones and real running.
+let rec=null;
+const REC_MAX=20*60*1000;                                       // stops by itself after 20 minutes
+function recSample(t,a){rec.m.push([Math.round(t-rec.t0),Math.round(a.x*1000)/1000,Math.round(a.y*1000)/1000,Math.round(a.z*1000)/1000])}
+function recStart(){
+  if(src!=='motion'){say('recstatus','Switch the cadence source to Phone motion first.');return}
+  rec={v:1,app:'Run DJ',kind:'motion-recording',started:new Date().toISOString(),carry:$('carry').value,ua:navigator.userAgent,
+    settings:{mmin:+$('mmin').value,bl:$('bl').checked,lat:+$('lat').value},t0:performance.now(),m:[],steps:[],cad:[],marks:[]};
+  $('recbtn').textContent='■ Stop & save';$('recmark').style.display='';$('carry').disabled=true;
+  say('recstatus','Recording. Run normally: include a speed-up, a slow-down and a short stop. Tap Mark at any change.');
+}
+function recTick(){
+  const s=(performance.now()-rec.t0)/1000;
+  say('recstatus',`Recording ${Math.floor(s/60)}:${String(Math.floor(s%60)).padStart(2,'0')} · ${rec.steps.length} steps · ${rec.marks.length} marks`);
+  if(performance.now()-rec.t0>REC_MAX)recStop();
+}
+async function recStop(){
+  if(!rec)return;const r=rec;rec=null;
+  $('recbtn').textContent='● Record run';$('recmark').style.display='none';$('carry').disabled=false;
+  r.ended=new Date().toISOString();
+  const name=`rundj_run_${r.carry}_${r.started.slice(0,16).replace(/[-:T]/g,'')}.json`,data=JSON.stringify(r);
+  const FS=native&&native.Filesystem,SH=native&&native.Share;
+  try{
+    if(FS&&SH){
+      await FS.writeFile({path:name,data,directory:native.Directory.Cache,encoding:native.Encoding.UTF8});
+      const {uri}=await FS.getUri({path:name,directory:native.Directory.Cache});
+      await SH.share({title:'Run DJ recording',text:`Run DJ motion recording (${r.carry})`,files:[uri],dialogTitle:'Send the recording'});
+    }else{
+      const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:'application/json'}));a.download=name;document.body.appendChild(a);a.click();a.remove();
+    }
+    say('recstatus',`Saved ${name} (${Math.round(data.length/1024)} KB, ${r.steps.length} steps).`);
+  }catch(e){say('recstatus','Could not save the recording: '+(e.message||e))}
+}
+$('recbtn').onclick=()=>rec?recStop():recStart();
+$('recmark').onclick=()=>{if(rec){rec.marks.push(Math.round(performance.now()-rec.t0));recTick()}};
+
+// ---- live source 2: the phone's hardware step counter (Android TYPE_STEP_COUNTER)
+const PED=native&&native.Pedometer;let pedOn=false,pedSamples=[],pedHandle=null,pedTimer=null;
+// steps/min over the last winMs. The counter only reports when it changes, so no report for stopMs means "stopped".
+function pedCompute(samples,now,winMs,stopMs){
+  if(!samples.length)return null;
+  const newest=samples[samples.length-1];if(now-newest[0]>stopMs)return 0;
+  const lo=now-winMs;let base=samples[0];for(const s of samples){if(s[0]<=lo)base=s;else break}
+  return (newest[1]-base[1])*60000/Math.max(Math.min(winMs,now-base[0]),4000);
+}
+async function pedStart(){
+  if(!PED){say('livestatus','The step counter only works inside the Android app.');return}
+  try{
+    const av=await PED.isAvailable();if(!av.stepCounting){say('livestatus','This phone reports no hardware step counter.');return}
+    let p=await PED.checkPermissions();if(p.activityRecognition!=='granted')p=await PED.requestPermissions();
+    if(p.activityRecognition!=='granted'){say('livestatus','Physical activity permission not granted. Allow it in Android Settings → Apps → Run DJ → Permissions.');return}
+    pedSamples=[];pedHandle=await PED.addListener('measurement',ev=>{pedSamples.push([Date.now(),ev.numberOfSteps||0]);if(pedSamples.length>400)pedSamples.shift()});
+    await PED.startMeasurementUpdates();pedOn=true;say('livestatus','Waiting for the first step…');pedTimer=setInterval(pedTick,1000);
+  }catch(e){say('livestatus','Step counter error: '+(e.message||e))}
+}
+async function pedStop(){
+  clearInterval(pedTimer);pedTimer=null;
+  if(pedOn&&PED){try{await PED.stopMeasurementUpdates()}catch(e){}}
+  try{if(pedHandle)await pedHandle.remove()}catch(e){}pedOn=false;pedHandle=null;
+}
+function pedTick(){
+  const now=Date.now(),c=pedCompute(pedSamples,now,(+$('pedwin').value||10)*1000,6000);pedCad=c;
+  const last=pedSamples.length?Math.round((now-pedSamples[pedSamples.length-1][0])/1000):null;
+  say('livestatus',c==null?'No step events yet. Walk a few steps.':c===0?`Stopped (no step events for ${last}s)`:`${Math.round(c)} steps/min · hardware step counter · last event ${last}s ago`);
+  render();
+}
+// One source only (the one with the freshest data) so two apps writing the same steps aren't double counted.
+// The window is anchored on the newest record, so a few minutes of sync lag doesn't make the cadence read low.
+function computeCadence(samples,now,winMs,staleMs){
+  const by={};for(const s of samples){const k=s.sourceId||s.sourceName||'?';(by[k]=by[k]||[]).push(s)}
+  let best=null,newest=0;
+  for(const k in by){const e=Math.max(...by[k].map(s=>Date.parse(s.endDate)));if(e>newest){newest=e;best=k}}
+  if(!best)return {cad:null,age:null,src:null,n:0,steps:0};
+  const age=now-newest,lo=newest-winMs;let steps=0;
+  for(const s of by[best]){const a=Date.parse(s.startDate),b=Date.parse(s.endDate);if(!(b>a))continue;
+    const x=Math.max(a,lo),y=Math.min(b,newest);if(y>x)steps+=s.value*(y-x)/(b-a)}
+  return {cad:age>staleMs?0:steps/(winMs/60000),age,src:best,n:by[best].length,steps};
+}
+const H=native&&native.Health;
+async function hcCheck(){if(!H)return false;try{const st=await H.checkAuthorization({read:['steps']});hcOk=(st.readAuthorized||[]).includes('steps')}catch(e){hcOk=false}return hcOk}
+async function hcConnect(){
+  if(!H){say('hcstatus','Health Connect only works inside the Android app.');return}
+  try{
+    const av=await H.isAvailable();
+    if(!av.available){say('hcstatus','Health Connect is not available: '+(av.reason||'unknown')+'. On Android 13 or older, install “Health Connect” from the Play Store.');try{await H.openHealthConnectSettings()}catch(e){}return}
+    const st=await H.requestAuthorization({read:['steps']});hcOk=(st.readAuthorized||[]).includes('steps');
+    say('hcstatus',hcOk?'Connected. Reading steps…':'Steps permission not granted. Tap Connect again, or allow it under Health Connect → App permissions.');
+    if(hcOk)hcStart();
+  }catch(e){say('hcstatus','Error: '+(e.message||e))}
+}
+function hcStop(){clearInterval(hcTimer);hcTimer=null}
+function hcStart(){hcStop();if(!hcOk){say('hcstatus','Not connected. Tap Connect.');return}hcPoll();hcTimer=setInterval(hcPoll,Math.max(3,+$('hcpoll').value||10)*1000)}
+async function hcPoll(){
+  if(!H||!hcOk)return;
+  try{
+    const now=Date.now(),win=(+$('hcwin').value||120)*1000,stale=(+$('hcstale').value||240)*1000;
+    const r=await H.readSamples({dataType:'steps',startDate:new Date(now-win-stale).toISOString(),endDate:new Date(now+1000).toISOString(),limit:500,ascending:true});
+    const c=computeCadence(r.samples||[],now,win,stale);hcCad=c.cad;
+    say('hcstatus',c.n?`${Math.round(c.cad)} steps/min · newest record ${Math.round(c.age/1000)}s old · ${c.n} records from ${c.src}${c.cad===0?' · too old, treating as stopped':''}`
+      :`No step records in the last ${Math.round((win+stale)/60000)} min. Is a step-tracking app (e.g. Google Fit) writing to Health Connect?`);
+    render();
+  }catch(e){say('hcstatus','Read failed: '+(e.message||e))}
+}
+async function hcTest(){
+  if(!H){log('Health Connect test: only works inside the Android app');return}
+  if(!await hcCheck()){log('Health Connect test: steps permission not granted. Tap Connect first.');return}
+  try{
+    const now=Date.now(),r=await H.readSamples({dataType:'steps',startDate:new Date(now-30*60000).toISOString(),endDate:new Date(now+1000).toISOString(),limit:500,ascending:true});
+    const by={};for(const s of r.samples||[]){const k=s.sourceName||s.sourceId||'?';const o=by[k]=by[k]||{n:0,steps:0,end:0};o.n++;o.steps+=s.value;o.end=Math.max(o.end,Date.parse(s.endDate))}
+    const ks=Object.keys(by);
+    log(ks.length?`HC test (last 30 min): `+ks.map(k=>`${k}: ${by[k].n} records, ${Math.round(by[k].steps)} steps, newest ${Math.round((now-by[k].end)/1000)}s ago`).join(' | '):'HC test: no step records in the last 30 min. Open your step-tracking app and check it writes to Health Connect.');
+  }catch(e){log('HC test failed: '+(e.message||e))}
+}
+
+// ---- BPM voting settings (Settings page). Changing one re-decides every song that has votes; your own edits stay as they are.
+const bpmOpts=()=>{const n=(id,d)=>{const v=parseFloat($(id).value);return isFinite(v)?v:d};
+  return {energyHi:n('eHi',0.7),bpmLow:n('bLow',100),energyLo:n('eLo',0.3),bpmHigh:n('bHigh',150)}};
+async function reresolve(){
+  const A=window.RunDJAnalyzer;if(!A)return;A.setBpmSettings(bpmOpts());
+  const ch=[];for(const m of allSongs){if(!m.votes)continue;const b=m.bpm,s=m.src,f=m.bpmFeel;A.resolveMeta(m);if(m.bpm!==b||m.src!==s||m.bpmFeel!==f)ch.push(m)}
+  if(ch.length){await tx('meta','readwrite',st=>ch.forEach(x=>st.put(clean(x))));ch.forEach(addLive);fileSoon();ver++;render()}
+}
+const votesLine=t=>{                   // under the title of a "check" song: what each source said and what was decided
+  const A=window.RunDJAnalyzer;if(!A||t.src!=='check'||!t.votes||!t.votes.length)return '';
+  return `<br><span class="small">${esc(A.votesText(t.votes,{bpm:t.bpm,bpmFeel:t.bpmFeel||'normal',flag:'check'}))}${t.bpmWhy?' — '+esc(t.bpmWhy):''}</span>`};
+// ---- remember settings between launches
+const SAVED=['country','spid','spsec','autostart','bpm','tol','min','mar','spread','xf','ew','htpen','conf','wait','swap','hcwin','hcstale','hcpoll','mmin','pedwin','rotate','hold','bl','stretch','lat','pxf','half','alt','eHi','bLow','eLo','bHigh','gsbkey'];
+function saveSettings(){try{const o={};SAVED.forEach(id=>{const e=$(id);o[id]=e.type==='checkbox'?e.checked:e.value});localStorage.setItem('rundj_settings',JSON.stringify(o))}catch(e){}}
+function loadSettings(){try{const o=JSON.parse(localStorage.getItem('rundj_settings')||'{}');SAVED.forEach(id=>{if(id in o){const e=$(id);e.type==='checkbox'?e.checked=o[id]:e.value=o[id]}})}catch(e){}}
+
+SRCS.forEach(k=>$('src_'+k).onclick=()=>setSrc(k));
+$('hcconnect').onclick=hcConnect;$('hctest').onclick=hcTest;
+$('imp').onclick=()=>$('file').click();
+$('padd').onclick=()=>addPlaylist($('plink').value);
+$('plink').addEventListener('keydown',e=>{if(e.key==='Enter')addPlaylist($('plink').value)});
+$('savelib').onclick=()=>saveLibraryFile(true);
+$('pool').onchange=()=>{try{localStorage.setItem('rundj_pool',$('pool').value)}catch(e){};loadLibrary()};
+// A YouTube song that can't play (removed, embedding off, no network): skip it for this session and move on
+AU.forEach(d=>d.onerror=(deck,vid,code,why)=>{
+  const s=songs.find(x=>x.yt===vid);if(s){s.bad=true;ver++}
+  log(`⚠ YouTube can't play ${s?name(s):vid}: ${why}. Skipping it.`);
+  if(deck!==AU[ai]&&plan&&plan.x.s.yt===vid){plan=null;keep=null;pend=null;prepId=null;disarm()}
+  render();
+});$('file').onchange=async e=>{const f=[...e.target.files];e.target.value='';await importFiles(f)};
+$('clearlib').onclick=()=>{if(confirm('Remove all imported songs from this phone?'))clearLibrary()};
+SAVED.forEach(id=>{$(id).addEventListener('change',saveSettings);$(id).addEventListener('input',saveSettings)});
+['eHi','bLow','eLo','bHigh'].forEach(id=>$(id).addEventListener('change',reresolve));
+// ---- tap tempo: fix the playing song's BPM by ear. Saved on the phone and kept when you re-import the playlist.
+let taps=[],tapBpm=null;
+$('tap').onclick=()=>{
+  const now=performance.now();if(taps.length&&now-taps[taps.length-1]>2000)taps=[];
+  taps.push(now);if(taps.length>16)taps.shift();
+  if(taps.length<4){say('tapv',`keep tapping… (${taps.length})`);$('tapsave').style.display='none';return}
+  const d=taps.slice(1).map((t,i)=>t-taps[i]).sort((a,b)=>a-b),med=d[Math.floor(d.length/2)];
+  tapBpm=Math.round(600000/med)/10;
+  say('tapv',cur?`${tapBpm} BPM (${taps.length} taps) · now ${cur.bpm}`:`${tapBpm} BPM (${taps.length} taps)`);
+  $('tapsave').style.display=cur&&taps.length>=8?'inline-block':'none';
+};
+$('tapsave').onclick=async()=>{
+  if(!cur||!tapBpm)return;
+  log(`✎ ${name(cur)}: BPM ${cur.bpm} → ${tapBpm} (tapped)`);
+  cur.bpm=tapBpm;cur.src='edited';cur.alts=[];ver++;taps=[];$('tapsave').style.display='none';
+  say('tapv','Saved.');await post('/api/bpm',{id:cur.id,bpm:cur.bpm});render();
+};
+// ---- background mode (Android): a native service reads your pace and drives the YouTube Music app
+const BG=native&&native.Background;let bgOn=false,bgState=null;
+async function bgRefresh(){
+  if(!BG){return}
+  let s;try{s=await BG.status()}catch(e){return}      // plugin missing in this build
+  $('bgbox').style.display='block';bgState=s;bgOn=!!s.running;
+  const need=[];
+  if(!s.youtubeMusic)need.push('install the YouTube Music app');
+  if(!s.activity)need.push('allow Physical activity');
+  if(!s.notifications)need.push('allow notifications');
+  if(!s.notificationAccess)need.push('turn on Notification access for Run DJ (lets it control YouTube Music)');
+  if(!s.overlay)need.push('allow "Display over other apps" (lets songs change while the screen is locked)');
+  say('bgneeds',need.length?'To do: '+need.join(' · ')+'. Tap Set up.':'Ready. Tip: set Run DJ\'s battery use to "Unrestricted" so Android doesn\'t stop it.');
+  $('bgstart').style.display=bgOn?'none':'inline-block';$('bgstop').style.display=bgOn?'inline-block':'none';
+  $('go').disabled=bgOn;
+}
+async function bgSetup(){
+  const s=bgState||await BG.status();
+  if(!s.activity||!s.notifications){await BG.askPermissions();return bgRefresh()}
+  if(!s.notificationAccess){say('bgneeds','Find Run DJ in the list, switch it on, then come back here.');return BG.openNotificationAccess()}
+  if(!s.overlay){say('bgneeds','Switch on "Allow display over other apps" for Run DJ, then come back.');return BG.openOverlaySettings()}
+  say('bgneeds','Optional: find Run DJ under "All apps" and choose "Don\'t optimize" / Unrestricted.');return BG.openBatterySettings();
+}
+async function bgStart(){
+  await bgRefresh();
+  const s=bgState;
+  if(!s.youtubeMusic||!s.notificationAccess||!s.activity){say('bgstatus','Finish the set-up first (tap Set up).');return}
+  const list=songs.filter(x=>x.yt&&x.bpm&&!x.bad).map(x=>({yt:x.yt,title:x.title,artist:x.artist,dur:x.dur,bpm:x.bpm,energy:x.energy,alts:x.alts||[],bars:x.bars||null,first_bar:x.first_bar==null?null:x.first_bar,src:x.src}));
+  if(!list.length){say('bgstatus','No YouTube Music songs in "Play from". Add a playlist first.');return}
+  const st=S();
+  if(timer)$('go').click();                       // the in-app player stops: YouTube Music plays from now on
+  try{
+    await BG.start({library:JSON.stringify({songs:list,settings:{...st,minStd:+$('mmin').value||0.5,source:src==='ped'?'ped':'motion',dip:true}})});
+    log(`🌙 background mode: ${list.length} songs through YouTube Music, pace from ${src==='ped'?'the step counter':'phone motion'}. You can close the app now.`);
+  }catch(e){say('bgstatus','Could not start: '+(e.message||e))}
+  bgRefresh();
+}
+if(BG){
+  BG.addListener('state',o=>{
+    if(o.logLine){log('🌙 '+o.logLine);return}
+    if(o.running===false){say('bgstatus','Background mode stopped.');bgRefresh();return}
+    say('bgstatus',`${o.cadence<0?'reading pace…':Math.round(o.cadence)+' steps/min'} · ${o.song||'—'}${o.status?' · '+o.status:''}`);
+    if(!bgOn)bgRefresh();
+  });
+  $('bgstart').onclick=bgStart;$('bgstop').onclick=async()=>{await BG.stop();setTimeout(bgRefresh,500)};$('bgsetup').onclick=bgSetup;
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)bgRefresh()});
+}
+async function initApp(){
+  if(IOS)document.querySelectorAll('.andonly').forEach(e=>e.style.display='none');
+  loadSettings();loadPlaylists();renderPlaylists();try{const p=localStorage.getItem('rundj_pool');if(p)$('pool').value=p}catch(e){}render();
+  if(window.RunDJAnalyzer)window.RunDJAnalyzer.setBpmSettings(bpmOpts());
+  await loadLibrary();
+  if(!allSongs.length)await restoreLibraryFile();     // e.g. after reinstalling the app
+  const want=(()=>{try{return localStorage.getItem('rundj_src')}catch(e){return null}})();
+  if(want==='hc')await hcCheck();
+  setSrc(SRCS.includes(want)?want:'manual');
+  bgRefresh();
+}
+
+initApp();
+</script></body></html>

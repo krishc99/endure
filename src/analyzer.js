@@ -11,6 +11,7 @@
 import { CapacitorHttp, Capacitor } from '@capacitor/core';
 import { EssentiaWASM } from 'essentia.js/dist/essentia-wasm.es.js';
 import Essentia from 'essentia.js/dist/essentia.js-core.es.js';
+import { analyseMac } from './mac.js';
 import { resolveBpm, DEFAULTS as BPM_DEFAULTS, LABEL as SRC_LABEL } from './bpm.js';
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0';
@@ -281,7 +282,10 @@ export async function measurePreview(buf) {
   const ab = await ctx.decodeAudioData(buf.slice(0));
   const n = ab.length, y = new Float32Array(n);
   for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < n; i++) y[i] += d[i] / ab.numberOfChannels; }
-  const e = await essentia(), v = e.arrayToVector(y);
+  return measureSamples(y);
+}
+export async function measureSamples(y) {                  // mono, 44.1 kHz
+  const n = y.length, e = await essentia(), v = e.arrayToVector(y);
   const ests = [];
   try { const r = e.RhythmExtractor2013(v, 208, 'multifeature', 40); ests.push(['essentia', r.bpm, r.confidence]); } catch (x) { }
   try { const r = e.RhythmExtractor2013(v, 208, 'degara', 40); ests.push(['degara', r.bpm]); } catch (x) { }
@@ -300,6 +304,36 @@ export async function measurePreview(buf) {
   const alt = E.find(x => !g.includes(x) && [2 / 3, 1.5, 4 / 3, 0.75].some(r => Math.abs(x[1] / rep[1] - r) / r < 0.04)) || null;
   return { bpm: rep[1], agree: g.length, n: E.length, alt, feats, ests: E.map(x => `${x[0]} ${Math.round(x[1])}`).join(', ') };
 }
+// A loose audio file added on the phone (no library.json): the same analysis the Mac runs (see mac.js).
+// ID3 tags as on the Mac: title, artist, and a TBPM tempo, which is trusted over detection.
+export function readTags(buf) {
+  const u = new Uint8Array(buf), out = {};
+  if (u[0] !== 73 || u[1] !== 68 || u[2] !== 51) return out;
+  const sync = i => (u[i] << 21) | (u[i + 1] << 14) | (u[i + 2] << 7) | u[i + 3], ver = u[3], end = Math.min(u.length, 10 + sync(6));
+  for (let i = 10; i + 10 < end;) {
+    const id = String.fromCharCode(...u.subarray(i, i + 4)), len = ver === 4 ? sync(i + 4) : (u[i + 4] * 16777216) + (u[i + 5] << 16) + (u[i + 6] << 8) + u[i + 7];
+    if (!len || !/^[A-Z0-9]{4}$/.test(id)) break;
+    const key = { TIT2: 'title', TPE1: 'artist', TBPM: 'bpm' }[id];
+    if (key) out[key] = new TextDecoder(['latin1', 'utf-16', 'utf-16be', 'utf-8'][u[i + 10]] || 'utf-8').decode(u.subarray(i + 11, i + 10 + len)).split('\0')[0].trim();
+    i += 10 + len;
+  }
+  return out;
+}
+async function decodeMono(buf, sr) {
+  const ab = await new OfflineAudioContext(1, 1, sr).decodeAudioData(buf.slice(0));
+  const len = Math.min(ab.length, 600 * sr), y = new Float32Array(len);
+  for (let c = 0; c < ab.numberOfChannels; c++) { const d = ab.getChannelData(c); for (let i = 0; i < len; i++) y[i] += d[i] / ab.numberOfChannels; }
+  return { y, dur: ab.duration };
+}
+export async function analyzeFile(buf, name) {
+  const tags = readTags(buf), a44 = await decodeMono(buf, 44100);
+  const a = analyseMac(a44.y, await essentia()), tagBpm = +tags.bpm >= 40 && +tags.bpm <= 250 ? +tags.bpm : null;
+  if (!a && !tagBpm) return null;
+  return { file: name, title: tags.title || name.replace(/\.[^.]+$/, ''), artist: tags.artist || '', dur: a44.dur,
+    bpm: tagBpm || a.bpm, src: tagBpm ? 'tag' : 'detected', alts: tagBpm ? [] : a.alts, energy: 0.5, feats: a && a.feats,
+    bars: a && a.bars, wave: a && a.wave, tempo_src: a && a.tempo_src, tempo_conf: a && a.tempo_conf, tempo_agree: a && a.tempo_agree };
+}
+
 async function itunesBpm(title, artist, dur, isVideo, country) {
   const rawT = title.replace(/[\(\[][^\)\]]*[\)\]]|\s-\s.*$/g, ' ').trim().replace(/^\.+/, '') || title;
   const res = await itunesSearch(`${rawT} ${artist.split(/,|&/)[0].trim()}`, country);
@@ -555,11 +589,14 @@ export async function analyzePlaylist(link, opts, cb) {
 
 // Energy = mean percentile rank of loudness, onset rate and brightness among all analysed songs (as dj_live.py does)
 export function rankEnergy(metas) {
-  const fs = metas.filter(m => m.feats && !m.eEdit);
+  return [...rankGroup(metas.filter(m => m.feats && m.feats.bright < 10)), ...rankGroup(metas.filter(m => m.feats && m.feats.bright >= 10))];
+}
+function rankGroup(all) {
+  const fs = all;
   if (fs.length < 2) return [];
   const rank = k => { const idx = fs.map((m, i) => i).sort((a, b) => fs[a].feats[k] - fs[b].feats[k]), r = new Array(fs.length); idx.forEach((i, pos) => r[i] = pos / (fs.length - 1)); return r; };
   const L = rank('loud'), R = rank('rate'), B = rank('bright'), changed = [];
-  fs.forEach((m, i) => { const e = Math.round((L[i] + R[i] + B[i]) / 3 * 100) / 100; if (e !== m.energy) { m.energy = e; resolveMeta(m); changed.push(m); } });
+  fs.forEach((m, i) => { const e = Math.round((L[i] + R[i] + B[i]) / 3 * 100) / 100; if (!m.eEdit && e !== m.energy) { m.energy = e; resolveMeta(m); changed.push(m); } });
   return changed;
 }
 
